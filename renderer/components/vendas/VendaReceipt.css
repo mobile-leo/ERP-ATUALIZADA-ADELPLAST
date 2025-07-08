@@ -1,0 +1,254 @@
+/* Estilos para o Recibo */
+.venda-receipt {
+  display: none;
+  font-family: "Courier New", monospace;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 20px;
+  background: white;
+  color: black;
+  line-height: 1.4;
+}
+
+.receipt-header {
+  text-align: center;
+  border-bottom: 2px solid #000;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+}
+
+.receipt-header h1 {
+  font-size: 24px;
+  font-weight: bold;
+  margin: 0 0 10px 0;
+  letter-spacing: 2px;
+}
+
+.receipt-header h2 {
+  font-size: 18px;
+  font-weight: bold;
+  margin: 0 0 15px 0;
+}
+
+.receipt-info {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 15px;
+}
+
+.receipt-info p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.receipt-section {
+  margin-bottom: 20px;
+  border-bottom: 1px solid #ccc;
+  padding-bottom: 15px;
+}
+
+.receipt-section:last-of-type {
+  border-bottom: none;
+}
+
+.receipt-section h3 {
+  font-size: 16px;
+  font-weight: bold;
+  margin: 0 0 10px 0;
+  text-decoration: underline;
+}
+
+.receipt-section p {
+  margin: 5px 0;
+  font-size: 14px;
+}
+
+.products-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 10px;
+}
+
+.products-table th,
+.products-table td {
+  border: 1px solid #000;
+  padding: 8px;
+  text-align: left;
+  font-size: 12px;
+}
+
+.products-table th {
+  background-color: #f0f0f0;
+  font-weight: bold;
+}
+
+.products-table td:nth-child(2),
+.products-table td:nth-child(3),
+.products-table td:nth-child(4) {
+  text-align: right;
+}
+
+.receipt-totals {
+  margin-top: 15px;
+}
+
+.total-row {
+  display: flex;
+  justify-content: space-between;
+  margin: 5px 0;
+  font-size: 14px;
+}
+
+.total-row.final {
+  border-top: 2px solid #000;
+  padding-top: 10px;
+  margin-top: 10px;
+  font-size: 16px;
+}
+
+.receipt-footer {
+  text-align: center;
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 2px solid #000;
+}
+
+.receipt-footer p {
+  margin: 5px 0;
+  font-size: 14px;
+  font-style: italic;
+}
+
+/* Estilos para Impressão */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .venda-receipt,
+  .venda-receipt * {
+    visibility: visible;
+    display: block !important;
+  }
+
+  .venda-receipt {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 20px;
+    font-family: "Arial", sans-serif;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #000;
+    background: white;
+  }
+
+  .receipt-header {
+    text-align: center;
+    margin-bottom: 20px;
+    border-bottom: 2px solid #000;
+    padding-bottom: 10px;
+  }
+
+  .receipt-header h1 {
+    font-size: 18px;
+    font-weight: bold;
+    margin: 0 0 5px 0;
+  }
+
+  .receipt-header p {
+    margin: 2px 0;
+    font-size: 12px;
+  }
+
+  .receipt-section {
+    margin-bottom: 15px;
+    page-break-inside: avoid;
+  }
+
+  .receipt-section h2 {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 0 0 8px 0;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 3px;
+  }
+
+  .receipt-section p {
+    margin: 3px 0;
+    font-size: 11px;
+  }
+
+  .receipt-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+  }
+
+  .receipt-table th,
+  .receipt-table td {
+    border: 1px solid #000;
+    padding: 5px;
+    text-align: left;
+    font-size: 10px;
+  }
+
+  .receipt-table th {
+    background: #f0f0f0;
+    font-weight: bold;
+  }
+
+  .receipt-table td:nth-child(2),
+  .receipt-table td:nth-child(3),
+  .receipt-table td:nth-child(4) {
+    text-align: right;
+  }
+
+  .receipt-summary {
+    border-top: 2px solid #000;
+    padding-top: 8px;
+    margin-top: 10px;
+  }
+
+  .summary-row {
+    display: flex;
+    justify-content: space-between;
+    margin: 3px 0;
+    font-size: 11px;
+  }
+
+  .summary-row.total {
+    font-weight: bold;
+    font-size: 13px;
+    border-top: 1px solid #000;
+    padding-top: 5px;
+    margin-top: 8px;
+  }
+
+  .receipt-footer {
+    text-align: center;
+    margin-top: 20px;
+    border-top: 1px solid #ccc;
+    padding-top: 10px;
+    font-style: italic;
+  }
+
+  .receipt-footer p {
+    margin: 0;
+    font-size: 11px;
+  }
+}
+
+/* Utility class for print-only elements */
+.print-only {
+  display: none;
+}
+
+@media print {
+  .print-only {
+    display: block !important;
+  }
+}

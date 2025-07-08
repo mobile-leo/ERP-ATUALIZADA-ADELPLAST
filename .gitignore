@@ -1,0 +1,5 @@
+# Ignorar node_modules da raiz
+/node_modules/
+
+# Ignorar node_modules dentro da pasta renderer
+/renderer/node_modules/
