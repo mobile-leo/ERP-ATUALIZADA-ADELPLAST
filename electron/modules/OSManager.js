@@ -684,7 +684,7 @@ class OSManager {
           throw new Error("Arquivo PDF salvo está vazio")
         }
       } catch (statError) {
-        console.error("❌ Erro ao verificar arquivo:", statError)
+        console.error("❌ Erro ao verificar arquivos:", statError)
         throw new Error("Arquivo não foi criado corretamente")
       }
 

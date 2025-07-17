@@ -529,7 +529,7 @@ export class OSPrintGenerator {
 
         // Tratar erro de carregamento
         printWindow.onerror = (error) => {
-          console.error("❌ Erro ao carregar janela de impressão:", error)
+          console.error("❌ Erro ao carregar janelas de impressão:", error)
           printWindow.close()
           reject(new Error("Erro ao carregar janela de impressão"))
         }
