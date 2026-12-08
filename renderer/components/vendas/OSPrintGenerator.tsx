@@ -212,8 +212,8 @@ export class OSPrintGenerator {
         }
 
         .logo {
-            width: 70px;
-            height: 70px;
+            width: 58px;
+            height: 58px;
             object-fit: contain;
         }
 
@@ -298,7 +298,7 @@ export class OSPrintGenerator {
             width: 100%;
             border-collapse: collapse;
             margin-bottom: 5px;
-            font-size: 8px;
+            font-size: 9px;
             border-radius: 4px;
             overflow: hidden;
             box-shadow: 0 1px 3px rgba(0,0,0,0.1);
@@ -307,16 +307,17 @@ export class OSPrintGenerator {
         .produtos-table th {
             background: linear-gradient(135deg, #2c5aa0 0%, #1e3d6f 100%);
             color: white;
-            padding: 4px 3px;
+            padding: 3px 3px;
             text-align: center;
             font-weight: bold;
-            font-size: 8px;
+            font-size: 9px;
         }
 
         .produtos-table td {
-            padding: 3px 2px;
+            padding: 2px 3px;
             border-bottom: 1px solid #e9ecef;
             background: #fff;
+            vertical-align: middle;
         }
 
         .produtos-table tbody tr:nth-child(even) {
@@ -328,7 +329,7 @@ export class OSPrintGenerator {
         }
 
         .codigo { 
-            width: 40px; 
+            width: 46px; 
             text-align: center; 
             font-weight: bold;
             color: #2c5aa0;
@@ -341,7 +342,7 @@ export class OSPrintGenerator {
         .produto-nome {
             font-weight: 600;
             margin-bottom: 1px;
-            font-size: 8px;
+            font-size: 10px;
         }
         
         .produto-detalhes {
@@ -351,26 +352,33 @@ export class OSPrintGenerator {
         }
         
         .unidade { 
-            width: 25px; 
+            width: 28px; 
             text-align: center; 
         }
         
         .quantidade { 
-            width: 30px; 
+            width: 40px; 
             text-align: right; 
             font-weight: 600;
+            font-size: 10px;
+            white-space: nowrap;
         }
         
         .preco { 
-            width: 40px; 
+            width: 58px; 
             text-align: right; 
+            font-size: 10px;
+            font-weight: 600;
+            white-space: nowrap;
         }
         
         .total { 
-            width: 45px; 
+            width: 66px; 
             text-align: right; 
             font-weight: bold;
+            font-size: 10px;
             color: #2c5aa0;
+            white-space: nowrap;
         }
 
         /* Totais */
@@ -382,7 +390,7 @@ export class OSPrintGenerator {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 4px;
-            font-size: 9px;
+            font-size: 10px;
         }
 
         .total-item {
@@ -405,7 +413,7 @@ export class OSPrintGenerator {
             justify-content: space-between;
             text-align: center;
             font-weight: bold;
-            font-size: 10px;
+            font-size: 12px;
             background: linear-gradient(135deg, #2c5aa0 0%, #1e3d6f 100%);
             color: white;
             padding: 5px;
