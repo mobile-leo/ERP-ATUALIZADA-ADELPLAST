@@ -1,0 +1,64 @@
+{
+  "name": "erp-adelplast",
+  "version": "1.0.0",
+  "description": "ERP ADELPLAST",
+  "main": "electron/main.js",
+  "homepage": "./",
+  "author": "",
+  "license": "ISC",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:electron\"",
+    "dev:renderer": "cd renderer && npm run dev",
+    "dev:electron": "wait-on tcp:5173 && cross-env NODE_ENV=development electron .",
+    "build:renderer": "cd renderer && npm run build",
+    "build": "npm run build:renderer && electron-builder",
+    "pack": "npm run build:renderer && electron-builder --dir",
+    "dist": "npm run build:renderer && electron-builder --publish=never",
+    "postinstall": "cd renderer && npm install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^36.5.0",
+    "electron-builder": "^26.0.12",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.codificapro.erp-adelplast",
+    "productName": "ADELPLAST SYSTEM",
+    "directories": {
+      "buildResources": "electron",
+      "output": "release"
+    },
+    "files": ["electron/**/*", "renderer/dist/**/*", "package.json", "node_modules/**/*"],
+    "extraResources": [
+      {
+        "from": "electron/database",
+        "to": "database",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icone.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "assets/icon.icns"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "jspdf": "^3.0.1",
+    "sqlite3": "^5.1.7"
+  }
+}

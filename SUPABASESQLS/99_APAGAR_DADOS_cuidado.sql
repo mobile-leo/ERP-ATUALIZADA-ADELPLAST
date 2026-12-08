@@ -1,0 +1,22 @@
+-- =====================================================================
+-- ADELPLAST ERP - Espelho na nuvem (Supabase)
+-- 99_APAGAR_DADOS_cuidado.sql
+--
+-- ATENCAO: ESTE ARQUIVO APAGA TODOS OS DADOS ESPELHADOS NA NUVEM.
+-- NAO execute em producao, a menos que tenha certeza de que o banco
+-- local do cliente esta correto e completo: a nuvem e a copia de
+-- seguranca dele.
+--
+-- Uso tipico: limpar dados de TESTE antes de entregar ao cliente.
+-- As tabelas, indices e politicas continuam existindo.
+--
+-- Para executar, remova os dois tracos "--" do comando abaixo.
+-- =====================================================================
+
+-- truncate table
+--   public.vendas_itens,
+--   public.vendas,
+--   public.produtos,
+--   public.clientes,
+--   public.funcionarios,
+--   public.sync_meta;
