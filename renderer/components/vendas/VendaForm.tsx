@@ -1,7 +1,7 @@
 "use client"
 import type React from "react"
 import { useState, useEffect, useRef, useMemo } from "react"
-import type { Cliente, Produto, Funcionario } from "../common/types"
+import type { Cliente, Produto, Funcionario, Venda } from "../common/types"
 import { VendaSuccessModal } from "./VendaSuccessModal"
 import { VendaReceipt } from "./VendaReceipt"
 import "./VendaFormClassic.css"
@@ -31,6 +31,21 @@ interface VendaFormProps {
   onCancel?: () => void
   onVendaCompleted?: () => void
   disabled?: boolean
+  vendaEmEdicao?: Venda | null
+  onUpdate?: (
+    id: number,
+    venda: {
+      clienteId: number
+      items: { produtoId: number; quantidade: number; preco: number }[]
+      total: number
+      desconto?: number
+      frete?: number
+      formaPagamento?: string
+      observacoes?: string
+      responsavelVenda?: string
+      responsavelProduto?: string
+    },
+  ) => Promise<unknown>
 }
 
 export function VendaForm({
@@ -40,17 +55,37 @@ export function VendaForm({
   onCancel,
   onVendaCompleted,
   disabled = false,
+  vendaEmEdicao = null,
+  onUpdate,
 }: VendaFormProps) {
-  // Estados principais
-  const [clienteId, setClienteId] = useState<number | null>(null)
-  const [clienteIdInput, setClienteIdInput] = useState("")
-  const [items, setItems] = useState<ItemVenda[]>([])
-  const [desconto, setDesconto] = useState("0")
-  const [frete, setFrete] = useState("0")
-  const [formaPagamento, setFormaPagamento] = useState("pix")
-  const [observacoes, setObservacoes] = useState("")
-  const [responsavelVenda, setResponsavelVenda] = useState("")
-  const [responsavelProduto, setResponsavelProduto] = useState("")
+  const isEditing = !!vendaEmEdicao
+
+  // Estados principais (pré-preenchidos quando está editando uma venda existente)
+  const [clienteId, setClienteId] = useState<number | null>(vendaEmEdicao?.clienteId ?? null)
+  const [clienteIdInput, setClienteIdInput] = useState(vendaEmEdicao?.clienteId ? String(vendaEmEdicao.clienteId) : "")
+  const [items, setItems] = useState<ItemVenda[]>(() =>
+    (vendaEmEdicao?.itens || []).map((item) => {
+      const produto = produtos.find((p) => p.id === item.produtoId) || {
+        id: item.produtoId,
+        nome: item.produtoNome || "Produto",
+        preco: item.precoUnitario,
+        estoque: 0,
+      }
+      return {
+        produtoId: item.produtoId,
+        produto,
+        quantidade: item.quantidade,
+        precoUnitario: item.precoUnitario,
+        subtotal: item.quantidade * item.precoUnitario,
+      }
+    }),
+  )
+  const [desconto, setDesconto] = useState(String(vendaEmEdicao?.desconto || 0))
+  const [frete, setFrete] = useState(String(vendaEmEdicao?.frete || 0))
+  const [formaPagamento, setFormaPagamento] = useState(vendaEmEdicao?.formaPagamento || "pix")
+  const [observacoes, setObservacoes] = useState(vendaEmEdicao?.observacoes || "")
+  const [responsavelVenda, setResponsavelVenda] = useState(vendaEmEdicao?.responsavelVenda || "")
+  const [responsavelProduto, setResponsavelProduto] = useState(vendaEmEdicao?.responsavelProduto || "")
   const [funcionarioId, setFuncionarioId] = useState<number | null>(null)
   const [funcionarioIdInput, setFuncionarioIdInput] = useState("")
   const [produtorId, setProdutorId] = useState<number | null>(null)
@@ -91,6 +126,34 @@ export function VendaForm({
     loadFuncionarios()
   }, [])
 
+  // Ao editar, localizar vendedor e produtor pelo nome gravado na venda
+  useEffect(() => {
+    if (!vendaEmEdicao || funcionarios.length === 0) return
+
+    const vendedor = funcionarios.find((f) => f.tipo === "vendedor" && f.nome === vendaEmEdicao.responsavelVenda)
+    if (vendedor) {
+      setFuncionarioId(vendedor.id)
+      setFuncionarioIdInput(vendedor.id.toString())
+    }
+
+    const produtor = funcionarios.find((f) => f.tipo === "producao" && f.nome === vendaEmEdicao.responsavelProduto)
+    if (produtor) {
+      setProdutorId(produtor.id)
+      setProdutorIdInput(produtor.id.toString())
+    }
+  }, [funcionarios, vendaEmEdicao])
+
+  // Quantidade que a venda em edição já reserva de cada produto no estoque
+  const quantidadeOriginal = useMemo(() => {
+    const mapa = new Map<number, number>()
+    for (const item of vendaEmEdicao?.itens || []) {
+      mapa.set(item.produtoId, (mapa.get(item.produtoId) || 0) + item.quantidade)
+    }
+    return mapa
+  }, [vendaEmEdicao])
+
+  const estoqueDisponivel = (produto: Produto) => produto.estoque + (quantidadeOriginal.get(produto.id) || 0)
+
   // Cliente selecionado
   const clienteSelecionado = useMemo(() => {
     return clientes.find((c) => c.id === clienteId)
@@ -108,8 +171,8 @@ export function VendaForm({
 
   // Produtos disponíveis (com estoque > 0)
   const produtosDisponiveis = useMemo(() => {
-    return produtos.filter((produto) => produto.estoque > 0)
-  }, [produtos])
+    return produtos.filter((produto) => produto.estoque + (quantidadeOriginal.get(produto.id) || 0) > 0)
+  }, [produtos, quantidadeOriginal])
 
   // Funcionários vendedores disponíveis
   const funcionariosVendedores = useMemo(() => {
@@ -215,10 +278,10 @@ export function VendaForm({
     const quantidade = Number.parseInt(quantidadeInput) || 1
     const quantidadeAtual = items.find((item) => item.produtoId === produto.id)?.quantidade || 0
 
-    if (quantidadeAtual + quantidade > produto.estoque) {
+    if (quantidadeAtual + quantidade > estoqueDisponivel(produto)) {
       setErrors((prev) => ({
         ...prev,
-        produto: `Estoque insuficiente. Disponível: ${produto.estoque - quantidadeAtual}`,
+        produto: `Estoque insuficiente. Disponível: ${estoqueDisponivel(produto) - quantidadeAtual}`,
       }))
       return
     }
@@ -276,10 +339,10 @@ export function VendaForm({
       return
     }
 
-    if (quantidade > produto.estoque) {
+    if (quantidade > estoqueDisponivel(produto)) {
       setErrors((prev) => ({
         ...prev,
-        [`item_${produtoId}`]: `Máximo: ${produto.estoque}`,
+        [`item_${produtoId}`]: `Máximo: ${estoqueDisponivel(produto)}`,
       }))
       return
     }
@@ -421,6 +484,33 @@ export function VendaForm({
     if (disabled || !validateForm() || isSubmitting) return
 
     setIsSubmitting(true)
+
+    if (vendaEmEdicao) {
+      try {
+        if (!onUpdate) throw new Error("Edição de vendas indisponível")
+        await onUpdate(vendaEmEdicao.id, {
+          clienteId: clienteId!,
+          items: items.map((item) => ({
+            produtoId: item.produtoId,
+            quantidade: item.quantidade,
+            preco: item.precoUnitario,
+          })),
+          total,
+          desconto: valorDesconto,
+          frete: valorFrete,
+          formaPagamento: formaPagamento || undefined,
+          observacoes: observacoes.trim() || undefined,
+          responsavelVenda: responsavelVenda.trim() || undefined,
+          responsavelProduto: responsavelProduto.trim() || undefined,
+        })
+        onVendaCompleted?.()
+      } catch (error: any) {
+        console.error("Erro ao editar venda:", error)
+        setErrors((prev) => ({ ...prev, submit: error?.message || "Erro ao salvar a venda" }))
+        setIsSubmitting(false)
+      }
+      return
+    }
 
     try {
       console.log("🚀 Iniciando submissão da venda...")
@@ -616,7 +706,7 @@ export function VendaForm({
   return (
     <div className="venda-form-classic">
       <div className="form-header-classic">
-        <h2>NOVA VENDA - ADELPLAST</h2>
+        <h2>{isEditing ? `EDITANDO VENDA #${vendaEmEdicao?.id} - ADELPLAST` : "NOVA VENDA - ADELPLAST"}</h2>
       </div>
 
       <form onSubmit={handleSubmit} className="form-classic">
@@ -657,7 +747,16 @@ export function VendaForm({
 
           <div className="form-group-inline">
             <label>Data:</label>
-            <input type="date" defaultValue={new Date().toISOString().split("T")[0]} className="input-date" disabled />
+            <input
+              type="date"
+              defaultValue={
+                vendaEmEdicao?.dataVenda && !Number.isNaN(new Date(vendaEmEdicao.dataVenda).getTime())
+                  ? new Date(vendaEmEdicao.dataVenda).toISOString().split("T")[0]
+                  : new Date().toISOString().split("T")[0]
+              }
+              className="input-date"
+              disabled
+            />
           </div>
         </div>
 
@@ -677,6 +776,9 @@ export function VendaForm({
               <option value="dinheiro">Dinheiro</option>
               <option value="cheque">Cheque</option>
               <option value="anotado">Anotado</option>
+              {!["pix", "cartao", "dinheiro", "cheque", "anotado"].includes(formaPagamento) && (
+                <option value={formaPagamento}>{formaPagamento}</option>
+              )}
             </select>
           </div>
         </div>
@@ -712,7 +814,7 @@ export function VendaForm({
             <div className="form-group-inline vendedor-nome">
               <label>Nome:</label>
               <div className="vendedor-display">
-                {funcionarioSelecionado ? funcionarioSelecionado.nome : "Nenhum vendedor selecionado"}
+                {funcionarioSelecionado?.nome || responsavelVenda || "Nenhum vendedor selecionado"}
               </div>
             </div>
           </div>
@@ -746,7 +848,7 @@ export function VendaForm({
             <div className="form-group-inline produtor-nome">
               <label>Nome:</label>
               <div className="produtor-display">
-                {produtorSelecionado ? produtorSelecionado.nome : "Nenhum produtor selecionado"}
+                {produtorSelecionado?.nome || responsavelProduto || "Nenhum produtor selecionado"}
               </div>
             </div>
           </div>
@@ -839,7 +941,7 @@ export function VendaForm({
                   <input
                     type="number"
                     min="1"
-                    max={item.produto.estoque}
+                    max={estoqueDisponivel(item.produto)}
                     value={item.quantidade}
                     onChange={(e) => handleQuantidadeChange(item.produtoId, e.target.value)}
                     className={`qty-input ${errors[`item_${item.produtoId}`] ? "error" : ""}`}
@@ -868,6 +970,7 @@ export function VendaForm({
         </div>
 
         {errors.items && <div className="error-message">{errors.items}</div>}
+        {errors.submit && <div className="error-message">{errors.submit}</div>}
 
         {/* Totais */}
         <div className="totais-section">
@@ -954,7 +1057,13 @@ export function VendaForm({
             className="btn-classic btn-submit"
             disabled={disabled || isSubmitting || items.length === 0 || !clienteId}
           >
-            {isSubmitting ? "Finalizando..." : "Finalizar Venda"}
+            {isSubmitting
+              ? isEditing
+                ? "Salvando..."
+                : "Finalizando..."
+              : isEditing
+                ? "Salvar Alterações"
+                : "Finalizar Venda"}
           </button>
         </div>
       </form>

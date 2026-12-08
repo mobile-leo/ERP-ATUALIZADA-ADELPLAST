@@ -1,5 +1,5 @@
 "use client"
-import React, { useState, useCallback } from "react"
+import React, { useState, useCallback, useRef } from "react"
 import { VendaForm } from "./VendaForm"
 import { ConfirmModal } from "../common/ConfirmModal"
 import { useConfirm } from "../common/useConfirm"
@@ -10,7 +10,18 @@ import "./VendaReceipt.css"
 import { OSPrintGenerator } from "./OSPrintGenerator"
 import "./VendaFormClassic.css"
 import { VendaListPaginated } from "./VendaListPaginated"
-import { EditVendaModal, type VendaEditPayload } from "./EditVendaModal"
+
+interface VendaEditPayload {
+  clienteId: number
+  items: { produtoId: number; quantidade: number; preco: number }[]
+  total: number
+  desconto?: number
+  frete?: number
+  formaPagamento?: string
+  observacoes?: string
+  responsavelVenda?: string
+  responsavelProduto?: string
+}
 
 interface VendasProps {
   clientes: Cliente[]
@@ -52,6 +63,7 @@ export function Vendas({
   const [formKey, setFormKey] = useState(0)
   const [listVersion, setListVersion] = useState(0)
   const [vendaEmEdicao, setVendaEmEdicao] = useState<Venda | null>(null)
+  const formRef = useRef<HTMLDivElement>(null)
   const [isFormDisabled, setIsFormDisabled] = useState(false)
 
   const { confirm, confirmState } = useConfirm()
@@ -208,11 +220,20 @@ export function Vendas({
       await onUpdateVenda(id, vendaData)
       await loadVendas()
       setListVersion((prev) => prev + 1)
+      setVendaEmEdicao(null)
+      setFormKey((prev) => prev + 1)
     },
     [onUpdateVenda],
   )
 
+  const handleStartEdit = useCallback((venda: Venda) => {
+    setVendaEmEdicao(venda)
+    setFormKey((prev) => prev + 1)
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50)
+  }, [])
+
   const handleCancel = useCallback(() => {
+    setVendaEmEdicao(null)
     resetForm()
   }, [resetForm])
 
@@ -296,36 +317,29 @@ export function Vendas({
         </div>
       </div>
 
-      <VendaForm
-        key={formKey}
-        clientes={clientes}
-        produtos={produtos}
-        onSubmit={handleSubmitVenda}
-        onCancel={handleCancel}
-        onVendaCompleted={handleVendaCompleted}
-        disabled={isFormDisabled}
-      />
+      <div ref={formRef}>
+        <VendaForm
+          key={formKey}
+          clientes={clientes}
+          produtos={produtos}
+          onSubmit={handleSubmitVenda}
+          onCancel={handleCancel}
+          onVendaCompleted={handleVendaCompleted}
+          disabled={isFormDisabled}
+          vendaEmEdicao={vendaEmEdicao}
+          onUpdate={handleSaveEdicao}
+        />
+      </div>
 
       <VendaListPaginated
         clientes={clientes}
         produtos={produtos}
-        onEdit={onUpdateVenda ? setVendaEmEdicao : undefined}
+        onEdit={onUpdateVenda ? handleStartEdit : undefined}
         onDelete={handleDeleteVenda}
         onConfirm={confirm}
         onPrint={handlePrintOS}
         refreshTrigger={formKey + listVersion} // Recarrega a lista após nova venda ou edição
       />
-
-      {vendaEmEdicao && (
-        <EditVendaModal
-          key={vendaEmEdicao.id}
-          venda={vendaEmEdicao}
-          clientes={clientes}
-          produtos={produtos}
-          onSave={handleSaveEdicao}
-          onClose={() => setVendaEmEdicao(null)}
-        />
-      )}
 
       <ConfirmModal
         isOpen={confirmState.isOpen}
