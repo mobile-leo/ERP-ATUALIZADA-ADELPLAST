@@ -290,6 +290,120 @@ class Venda {
     }
   }
 
+  // Editar venda existente (cliente, itens, valores, responsáveis) ajustando o estoque pela diferença
+  static async update(id, vendaData) {
+    try {
+      database.checkInitialized()
+
+      const vendaAtual = await database.get("SELECT id FROM vendas WHERE id = ?", [id])
+      if (!vendaAtual) {
+        throw new Error("Venda não encontrada")
+      }
+
+      const items = Array.isArray(vendaData.items) ? vendaData.items : []
+      const frete = Math.max(0, Number(vendaData.frete) || 0)
+      const subtotal = items.reduce((acc, item) => acc + (Number(item.quantidade) || 0) * (Number(item.preco) || 0), 0)
+      const desconto = Math.min(Math.max(0, Number(vendaData.desconto) || 0), subtotal)
+      const total = Math.round((subtotal - desconto + frete) * 100) / 100
+
+      const dadosValidados = { ...vendaData, items, total, frete, desconto }
+      const validation = this.validate(dadosValidados)
+      if (!validation.isValid) {
+        throw new Error(validation.errors.join(", "))
+      }
+
+      const cliente = await database.get("SELECT id FROM clientes WHERE id = ? AND ativo = 1", [vendaData.clienteId])
+      if (!cliente) {
+        throw new Error("Cliente não encontrado")
+      }
+
+      // Agrupar itens repetidos do mesmo produto
+      const novosPorProduto = new Map()
+      for (const item of items) {
+        const produtoId = Number(item.produtoId)
+        const existente = novosPorProduto.get(produtoId)
+        if (existente) {
+          existente.quantidade += Number(item.quantidade)
+        } else {
+          novosPorProduto.set(produtoId, {
+            produtoId,
+            quantidade: Number(item.quantidade),
+            preco: Number(item.preco),
+          })
+        }
+      }
+
+      await database.transaction(async () => {
+        const itensAntigos = await database.all("SELECT produto_id, quantidade FROM vendas_itens WHERE venda_id = ?", [
+          id,
+        ])
+
+        const quantidadeAntiga = new Map()
+        for (const item of itensAntigos) {
+          quantidadeAntiga.set(item.produto_id, (quantidadeAntiga.get(item.produto_id) || 0) + item.quantidade)
+        }
+
+        const produtosEnvolvidos = new Set([...quantidadeAntiga.keys(), ...novosPorProduto.keys()])
+
+        // Diferença de estoque por produto: positivo = devolve ao estoque, negativo = retira do estoque
+        for (const produtoId of produtosEnvolvidos) {
+          const antiga = quantidadeAntiga.get(produtoId) || 0
+          const nova = novosPorProduto.get(produtoId)?.quantidade || 0
+          const diferenca = antiga - nova
+          if (diferenca === 0) continue
+
+          const produto = await database.get("SELECT id, nome, estoque, ativo FROM produtos WHERE id = ?", [produtoId])
+          if (!produto) {
+            throw new Error(`Produto ID ${produtoId} não encontrado`)
+          }
+          if (diferenca < 0) {
+            if (antiga === 0 && !produto.ativo) {
+              throw new Error(`Produto ${produto.nome} está inativo`)
+            }
+            if (produto.estoque < -diferenca) {
+              throw new Error(`Estoque insuficiente para ${produto.nome}. Disponível: ${produto.estoque + antiga}`)
+            }
+          }
+
+          await database.run("UPDATE produtos SET estoque = estoque + ? WHERE id = ?", [diferenca, produtoId])
+        }
+
+        await database.run("DELETE FROM vendas_itens WHERE venda_id = ?", [id])
+
+        for (const item of novosPorProduto.values()) {
+          await database.run(
+            `INSERT INTO vendas_itens (venda_id, produto_id, quantidade, preco_unitario, subtotal)
+             VALUES (?, ?, ?, ?, ?)`,
+            [id, item.produtoId, item.quantidade, item.preco, item.quantidade * item.preco],
+          )
+        }
+
+        await database.run(
+          `UPDATE vendas SET
+             cliente_id = ?, total = ?, frete = ?, desconto = ?, forma_pagamento = ?,
+             observacoes = ?, responsavel_venda = ?, responsavel_produto = ?
+           WHERE id = ?`,
+          [
+            vendaData.clienteId,
+            total,
+            frete,
+            desconto,
+            vendaData.formaPagamento || null,
+            vendaData.observacoes || null,
+            vendaData.responsavelVenda || null,
+            vendaData.responsavelProduto || null,
+            id,
+          ],
+        )
+      })
+
+      return await this.findById(id)
+    } catch (error) {
+      console.error("❌ Error in Venda.update:", error)
+      throw error
+    }
+  }
+
   // Deletar venda
   static async delete(id) {
     try {

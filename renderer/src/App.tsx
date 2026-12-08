@@ -46,6 +46,7 @@ declare global {
           responsavelVenda?: string
           responsavelProduto?: string
         }) => Promise<{ id: number; success: boolean }>
+        update: (id: number, vendaData: any) => Promise<{ id: number; success: boolean }>
         delete: (id: number) => Promise<boolean>
         getById: (id: number) => Promise<any>
         getByCliente: (clienteId: number) => Promise<any[]>
@@ -579,6 +580,30 @@ function AppContent() {
     [showToast, clientesRef, produtosRef, handleUpdateProdutoEstoque],
   )
 
+  const handleUpdateVenda = useCallback(
+    async (id: number, vendaData: any) => {
+      try {
+        if (!window.electronAPI) {
+          throw new Error("A edição de vendas só está disponível no aplicativo desktop")
+        }// @ts-ignore
+        const result = await window.electronAPI.vendas.update(id, vendaData)
+
+        // O estoque foi ajustado no banco; recarregar para refletir na interface
+        // @ts-ignore
+        const produtosData = await window.electronAPI.produtos.getAll()
+        setProdutos(produtosData)
+        produtosRef.current = produtosData
+
+        showToast("✅ Venda Atualizada", `Venda #${id} atualizada com sucesso!`, "success")
+        return result
+      } catch (error: any) {
+        showToast("❌ Erro ao Editar Venda", error.message || "Erro ao atualizar venda", "error")
+        throw error
+      }
+    },
+    [showToast],
+  )
+
   const handleDeleteVenda = useCallback(
     async (id: number) => {
       try {
@@ -669,6 +694,7 @@ function AppContent() {
             produtos={produtos}
             onUpdateProdutoEstoque={handleUpdateProdutoEstoque}
             onAddVenda={handleAddVenda}
+            onUpdateVenda={handleUpdateVenda}
             onDeleteVenda={handleDeleteVenda}
             onGetVendas={handleGetVendas}
           />

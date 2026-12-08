@@ -10,6 +10,7 @@ import "./VendaReceipt.css"
 import { OSPrintGenerator } from "./OSPrintGenerator"
 import "./VendaFormClassic.css"
 import { VendaListPaginated } from "./VendaListPaginated"
+import { EditVendaModal, type VendaEditPayload } from "./EditVendaModal"
 
 interface VendasProps {
   clientes: Cliente[]
@@ -24,6 +25,7 @@ interface VendasProps {
     responsavelVenda?: string
     responsavelProduto?: string
   }) => Promise<{ id: number; success: boolean }>
+  onUpdateVenda?: (id: number, vendaData: VendaEditPayload) => Promise<unknown>
   onDeleteVenda?: (id: number) => Promise<boolean>
   onGetVendas?: () => Promise<any[]>
 }
@@ -42,11 +44,14 @@ export function Vendas({
   produtos,
   onUpdateProdutoEstoque,
   onAddVenda,
+  onUpdateVenda,
   onDeleteVenda,
   onGetVendas,
 }: VendasProps) {
   const [vendas, setVendas] = useState<Venda[]>([])
   const [formKey, setFormKey] = useState(0)
+  const [listVersion, setListVersion] = useState(0)
+  const [vendaEmEdicao, setVendaEmEdicao] = useState<Venda | null>(null)
   const [isFormDisabled, setIsFormDisabled] = useState(false)
 
   const { confirm, confirmState } = useConfirm()
@@ -197,6 +202,16 @@ export function Vendas({
     [vendas, clientes, confirm, onDeleteVenda],
   )
 
+  const handleSaveEdicao = useCallback(
+    async (id: number, vendaData: VendaEditPayload) => {
+      if (!onUpdateVenda) throw new Error("Edição de vendas indisponível")
+      await onUpdateVenda(id, vendaData)
+      await loadVendas()
+      setListVersion((prev) => prev + 1)
+    },
+    [onUpdateVenda],
+  )
+
   const handleCancel = useCallback(() => {
     resetForm()
   }, [resetForm])
@@ -294,11 +309,23 @@ export function Vendas({
       <VendaListPaginated
         clientes={clientes}
         produtos={produtos}
+        onEdit={onUpdateVenda ? setVendaEmEdicao : undefined}
         onDelete={handleDeleteVenda}
         onConfirm={confirm}
         onPrint={handlePrintOS}
-        refreshTrigger={formKey} // Usar formKey como trigger para refresh
+        refreshTrigger={formKey + listVersion} // Recarrega a lista após nova venda ou edição
       />
+
+      {vendaEmEdicao && (
+        <EditVendaModal
+          key={vendaEmEdicao.id}
+          venda={vendaEmEdicao}
+          clientes={clientes}
+          produtos={produtos}
+          onSave={handleSaveEdicao}
+          onClose={() => setVendaEmEdicao(null)}
+        />
+      )}
 
       <ConfirmModal
         isOpen={confirmState.isOpen}

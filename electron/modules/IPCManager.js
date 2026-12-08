@@ -264,6 +264,17 @@ class IPCManager {
       }
     })
 
+    ipcMain.handle("vendas:update", async (event, id, vendaData) => {
+      try {
+        const vendaAtualizada = await Venda.update(id, vendaData)
+        console.log("✅ Venda atualizada com sucesso:", id)
+        return { id: vendaAtualizada.id, success: true }
+      } catch (error) {
+        console.error("❌ Error updating venda:", error.message)
+        throw new Error(this.cleanErrorMessage(error.message))
+      }
+    })
+
     ipcMain.handle("vendas:delete", async (event, id) => {
       try {
         const success = await Venda.delete(id)

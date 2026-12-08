@@ -48,6 +48,7 @@ export interface ElectronAPI {
       responsavelVenda?: string
       responsavelProduto?: string
     }) => Promise<{ id: number; success: boolean }>
+    update: (id: number, vendaData: any) => Promise<{ id: number; success: boolean }>
     delete: (id: number) => Promise<boolean>
     getById: (id: number) => Promise<Venda>
     getByCliente: (clienteId: number) => Promise<Venda[]>
