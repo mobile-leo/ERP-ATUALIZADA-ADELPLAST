@@ -123,24 +123,33 @@ export function ClienteList({ clientes, onEdit, onDelete, onConfirm }: ClienteLi
     // Aplicar filtro de busca
     if (searchTerm.trim()) {
       const term = searchTerm.trim().toLowerCase()
+      const termDigits = term.replace(/\D/g, "")
       filtered = clientes.filter((cliente) => {
+        // CNPJ, telefone e e-mail são opcionais e podem vir nulos do banco
+        const cnpj = (cliente.cnpj ?? "").toLowerCase()
+        const telefone = (cliente.telefone ?? "").toLowerCase()
         const searchableFields = [
           cliente.id.toString(),
-          cliente.nome.toLowerCase(),
+          (cliente.nome ?? "").toLowerCase(),
           (cliente.email ?? "").toLowerCase(),
-          cliente.cnpj.replace(/\D/g, ""),
-          (cliente.telefone ?? "").replace(/\D/g, ""),
+          cnpj,
+          telefone,
           (cliente.endereco ?? "").toLowerCase(),
         ]
-        return searchableFields.some((field) => field.includes(term))
+        const matchesText = searchableFields.some((field) => field.includes(term))
+        // Permite buscar CNPJ e telefone só pelos números, mesmo que estejam formatados
+        const matchesDigits =
+          termDigits.length > 0 &&
+          (cnpj.replace(/\D/g, "").includes(termDigits) || telefone.replace(/\D/g, "").includes(termDigits))
+        return matchesText || matchesDigits
       })
     }
 
-    // Aplicar ordenação
-    return filtered.sort((a, b) => {
+    // Aplicar ordenação (em uma cópia, para não alterar a lista recebida)
+    return [...filtered].sort((a, b) => {
       let comparison = 0
       if (sortBy === "nome") {
-        comparison = a.nome.localeCompare(b.nome)
+        comparison = (a.nome ?? "").localeCompare(b.nome ?? "")
       } else {
         comparison = new Date(a.dataCadastro ?? "").getTime() - new Date(b.dataCadastro ?? "").getTime()
       }
