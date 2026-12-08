@@ -554,7 +554,7 @@ class SyncManager {
   async guardarCopiaAntesDeRestaurar() {
     if (!database.dbPath || !fs.existsSync(database.dbPath)) return
     const destino = path.join(database.backupDir, `pre-restauracao-nuvem-${Date.now()}.db`)
-    await fs.promises.copyFile(database.dbPath, destino)
+    await database.criarCopiaConsistente(destino)
     console.log(`💾 Local database saved before cloud restore: ${destino}`)
   }
 
@@ -567,39 +567,36 @@ class SyncManager {
     const colunasPorTabela = {}
     for (const tabela of TABELAS_SINCRONIZADAS) colunasPorTabela[tabela] = await this.colunasLocais(tabela)
 
+    // A restauração é tudo ou nada e isolada: nenhuma gravação de outra tela entra no meio
     await database.run("PRAGMA foreign_keys = OFF")
     try {
-      await database.run("BEGIN TRANSACTION")
-
-      for (const tabela of [...TABELAS_SINCRONIZADAS].reverse()) {
-        await database.run(`DELETE FROM ${tabela}`)
-      }
-
-      for (const tabela of TABELAS_SINCRONIZADAS) {
-        const colunas = Object.keys(COLUNAS[tabela]).filter((coluna) => colunasPorTabela[tabela].has(coluna))
-        const sql = `INSERT INTO ${tabela} (${colunas.join(", ")}) VALUES (${colunas.map(() => "?").join(", ")})`
-
-        for (const linhaNuvem of dados[tabela]) {
-          const linha = linhaDaNuvem(tabela, linhaNuvem)
-          await database.run(
-            sql,
-            colunas.map((coluna) => linha[coluna]),
-          )
+      await database.transaction(async () => {
+        for (const tabela of [...TABELAS_SINCRONIZADAS].reverse()) {
+          await database.run(`DELETE FROM ${tabela}`)
         }
 
-        const gravadas = await database.get(`SELECT COUNT(*) AS total FROM ${tabela}`)
-        if (gravadas.total !== dados[tabela].length) {
-          throw new Error(
-            `Restauração incompleta em ${tabela}: ${gravadas.total} de ${dados[tabela].length} registros foram gravados.`,
-          )
-        }
-      }
+        for (const tabela of TABELAS_SINCRONIZADAS) {
+          const colunas = Object.keys(COLUNAS[tabela]).filter((coluna) => colunasPorTabela[tabela].has(coluna))
+          const sql = `INSERT INTO ${tabela} (${colunas.join(", ")}) VALUES (${colunas.map(() => "?").join(", ")})`
 
-      await database.run("DELETE FROM sync_outbox")
-      await database.run("COMMIT")
-    } catch (error) {
-      await database.run("ROLLBACK").catch(() => {})
-      throw error
+          for (const linhaNuvem of dados[tabela]) {
+            const linha = linhaDaNuvem(tabela, linhaNuvem)
+            await database.run(
+              sql,
+              colunas.map((coluna) => linha[coluna]),
+            )
+          }
+
+          const gravadas = await database.get(`SELECT COUNT(*) AS total FROM ${tabela}`)
+          if (gravadas.total !== dados[tabela].length) {
+            throw new Error(
+              `Restauração incompleta em ${tabela}: ${gravadas.total} de ${dados[tabela].length} registros foram gravados.`,
+            )
+          }
+        }
+
+        await database.run("DELETE FROM sync_outbox")
+      })
     } finally {
       await database.run("PRAGMA foreign_keys = ON").catch(() => {})
     }

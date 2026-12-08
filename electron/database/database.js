@@ -1,12 +1,23 @@
 const sqlite3 = require("sqlite3").verbose()
 const path = require("path")
 const fs = require("fs")
+const { AsyncLocalStorage } = require("async_hooks")
 const { app } = require("electron")
-const { contarRegistros, encontrarBancosAntigos, perguntarERestaurar } = require("./legacyDiscovery")
+const {
+  contarRegistros,
+  verificarIntegridade,
+  encontrarBancosAntigos,
+  encontrarBackups,
+  perguntarERestaurar,
+} = require("./legacyDiscovery")
 const { garantirEsquemaDeSincronizacao } = require("./syncSchema")
 
 const PASTA_COPIAS_DOCUMENTOS = "ADELPLAST-BACKUPS"
 const COPIAS_EM_DOCUMENTOS_MANTIDAS = 15
+const TABELAS_COM_DADOS = ["clientes", "produtos", "vendas", "funcionarios"]
+const ESPERA_MAXIMA_NO_FECHAMENTO_MS = 8000
+
+const aguardar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 class Database {
   constructor() {
@@ -16,6 +27,13 @@ class Database {
     this.isInitialized = false
     this.backupScheduler = null // Será inicializado depois
     this.aposRestauracao = null // Gancho chamado após restaurar um backup local
+
+    // Isolamento de transações: enquanto uma transação está aberta, comandos de outros fluxos esperam,
+    // para nunca entrarem (nem serem desfeitos) dentro de uma transação alheia.
+    this.armazenamentoDeTransacao = new AsyncLocalStorage()
+    this.transacaoAtiva = null
+    this.comandosEmAndamento = 0
+    this.proximoIdDeTransacao = 1
   }
 
   // Inicializar banco de dados
@@ -72,18 +90,57 @@ class Database {
     }
   }
 
-  // Detecta banco vazio com dados antigos em outra pasta (ex.: nome do app mudou) e oferece restaurar
+  // Protege contra perda de dados na abertura:
+  //  - banco danificado: guarda o arquivo ruim ao lado e oferece restaurar a melhor cópia saudável;
+  //  - banco vazio/ausente: procura dados em instalações antigas e em backups (inclusive em Documentos).
+  // Um banco com dados e saudável nunca é tocado.
   async recuperarDadosAntigosSeNecessario() {
     try {
-      const atual = fs.existsSync(this.dbPath) ? await contarRegistros(this.dbPath) : null
-      if (atual && atual.total > 0) return false
+      let arquivoDanificado = null
 
-      const candidatos = await encontrarBancosAntigos(this.dbPath, app.getPath("appData"))
-      if (candidatos.length === 0) return false
+      if (fs.existsSync(this.dbPath)) {
+        // Abre em modo normal para que um journal pendente (queda de energia) seja recuperado
+        const integridade = await verificarIntegridade(this.dbPath, { somenteLeitura: false })
 
-      return perguntarERestaurar(this.dbPath, candidatos)
+        if (integridade === "corrompido") {
+          arquivoDanificado = `${this.dbPath}.corrompido-${Date.now()}`
+          fs.renameSync(this.dbPath, arquivoDanificado)
+          for (const sufixo of ["-journal", "-wal", "-shm"]) {
+            if (fs.existsSync(this.dbPath + sufixo)) fs.renameSync(this.dbPath + sufixo, arquivoDanificado + sufixo)
+          }
+          console.error(`❌ Banco danificado preservado em: ${arquivoDanificado}`)
+        } else {
+          const atual = await contarRegistros(this.dbPath, { somenteLeitura: false })
+          // Não conseguiu ler (null) ou tem dados: não é seguro substituir nada
+          if (!atual || atual.total > 0) return false
+        }
+      }
+
+      const [antigos, backups] = await Promise.all([
+        encontrarBancosAntigos(this.dbPath, app.getPath("appData")),
+        encontrarBackups([this.backupDir, this.getPastaCopiasDocumentos()]),
+      ])
+      const candidatos = [...backups, ...antigos]
+
+      if (candidatos.length === 0) {
+        if (arquivoDanificado) {
+          const { dialog } = require("electron")
+          dialog.showErrorBox(
+            "Banco de dados danificado",
+            `O banco de dados está danificado e não foi encontrada nenhuma cópia com dados.\n\n` +
+              `O arquivo danificado foi guardado em:\n${arquivoDanificado}\n\n` +
+              "Se a sincronização com a nuvem estiver configurada, os dados serão restaurados de lá.",
+          )
+        }
+        return false
+      }
+
+      return await perguntarERestaurar(this.dbPath, candidatos, {
+        corrompido: Boolean(arquivoDanificado),
+        arquivoDanificado,
+      })
     } catch (error) {
-      console.error("❌ Error checking legacy databases:", error)
+      console.error("❌ Error checking existing data:", error)
       return false
     }
   }
@@ -93,15 +150,19 @@ class Database {
     return path.join(app.getPath("documents"), PASTA_COPIAS_DOCUMENTOS)
   }
 
-  // Mantém apenas as cópias mais recentes na pasta de Documentos
-  async limparCopiasAntigasEmDocumentos(pasta) {
+  // Remove as cópias mais antigas, mas nunca a maior de todas (a mais completa costuma ser a mais valiosa)
+  async limparArquivosAntigos(pasta, manter) {
     const arquivos = (await fs.promises.readdir(pasta))
       .filter((nome) => nome.startsWith("erp-backup-") && nome.endsWith(".db"))
-      .sort()
-      .reverse()
+      .map((nome) => ({ nome, tamanho: fs.statSync(path.join(pasta, nome)).size }))
+      .sort((a, b) => (a.nome < b.nome ? 1 : -1))
 
-    for (const nome of arquivos.slice(COPIAS_EM_DOCUMENTOS_MANTIDAS)) {
-      await fs.promises.unlink(path.join(pasta, nome))
+    if (arquivos.length <= manter) return
+
+    const maior = arquivos.reduce((acc, item) => (item.tamanho > acc.tamanho ? item : acc), arquivos[0])
+    for (const item of arquivos.slice(manter)) {
+      if (item.nome === maior.nome) continue
+      await fs.promises.unlink(path.join(pasta, item.nome))
     }
   }
 
@@ -111,7 +172,7 @@ class Database {
       const pasta = this.getPastaCopiasDocumentos()
       await fs.promises.mkdir(pasta, { recursive: true })
       await fs.promises.copyFile(origem, path.join(pasta, nomeArquivo))
-      await this.limparCopiasAntigasEmDocumentos(pasta)
+      await this.limparArquivosAntigos(pasta, COPIAS_EM_DOCUMENTOS_MANTIDAS)
     } catch (error) {
       console.warn("⚠️ Could not copy backup to Documents:", error.message)
     }
@@ -120,8 +181,7 @@ class Database {
   // Uma cópia por dia ao abrir o sistema, apenas se o banco tiver dados
   async garantirCopiaDiariaEmDocumentos() {
     try {
-      const contagem = await contarRegistros(this.dbPath)
-      if (!contagem || contagem.total === 0) return
+      if (!(await this.temDados())) return
 
       const hoje = new Date().toISOString().slice(0, 10)
       const pasta = this.getPastaCopiasDocumentos()
@@ -130,9 +190,42 @@ class Database {
       const jaTemHoje = (await fs.promises.readdir(pasta)).some((nome) => nome.startsWith(`erp-backup-${hoje}`))
       if (jaTemHoje) return
 
-      await this.copiarParaDocumentos(this.dbPath, `erp-backup-${hoje}-abertura.db`)
+      await this.criarCopiaConsistente(path.join(pasta, `erp-backup-${hoje}-abertura.db`))
+      await this.limparArquivosAntigos(pasta, COPIAS_EM_DOCUMENTOS_MANTIDAS)
     } catch (error) {
       console.warn("⚠️ Could not create daily copy in Documents:", error.message)
+    }
+  }
+
+  // Indica se o banco tem algum registro (inclusive inativo). Em caso de dúvida, assume que tem.
+  async temDados() {
+    try {
+      for (const tabela of TABELAS_COM_DADOS) {
+        const linha = await this.get(`SELECT COUNT(*) AS total FROM ${tabela}`)
+        if (linha && linha.total > 0) return true
+      }
+      return false
+    } catch (error) {
+      console.warn("⚠️ Could not check whether the database has data:", error.message)
+      return true
+    }
+  }
+
+  // Cria uma cópia CONSISTENTE do banco em uso (VACUUM INTO espera transações terminarem).
+  // Se não for possível, copia o arquivo; em ambos os casos a cópia é verificada.
+  async criarCopiaConsistente(destino) {
+    await fs.promises.rm(destino, { force: true })
+
+    try {
+      await this.run("VACUUM INTO ?", [destino])
+    } catch (error) {
+      console.warn("⚠️ VACUUM INTO failed, copying file instead:", error.message)
+      await fs.promises.copyFile(this.dbPath, destino)
+    }
+
+    if ((await verificarIntegridade(destino)) !== "ok") {
+      await fs.promises.rm(destino, { force: true })
+      throw new Error("A cópia do banco de dados não passou na verificação de integridade.")
     }
   }
 
@@ -157,17 +250,33 @@ class Database {
   // Conectar ao banco
   connect() {
     return new Promise((resolve, reject) => {
-      this.db = new sqlite3.Database(this.dbPath, (err) => {
+      this.db = new sqlite3.Database(this.dbPath, async (err) => {
         if (err) {
           console.error("❌ Database connection failed:", err)
           reject(err)
-        } else {
+          return
+        }
+
+        try {
           console.log("🔗 Connected to SQLite database")
-          // Habilitar foreign keys
-          this.db.run("PRAGMA foreign_keys = ON")
+          await this.executarPragma("PRAGMA foreign_keys = ON")
+          // Se outro processo estiver gravando, espera até 5 s em vez de falhar na hora
+          await this.executarPragma("PRAGMA busy_timeout = 5000")
+          // Cada gravação só é confirmada depois de ir fisicamente ao disco
+          await this.executarPragma("PRAGMA synchronous = FULL")
           resolve()
+        } catch (pragmaError) {
+          console.error("❌ Could not configure database connection:", pragmaError)
+          reject(pragmaError)
         }
       })
+    })
+  }
+
+  // Executa um PRAGMA direto na conexão (sem passar pelo isolamento de transações)
+  executarPragma(sql) {
+    return new Promise((resolve, reject) => {
+      this.db.run(sql, (err) => (err ? reject(err) : resolve()))
     })
   }
 
@@ -582,6 +691,9 @@ class Database {
             // vamos criar uma nova tabela e migrar os dados
             console.log("🔄 Atualizando constraint de preço...")
 
+            // Restos de uma tentativa anterior interrompida (os dados continuam em "produtos")
+            await this.run("DROP TABLE IF EXISTS produtos_temp")
+
             // Criar tabela temporária com nova constraint
             await this.run(`
               CREATE TABLE produtos_temp (
@@ -600,11 +712,20 @@ class Database {
               )
             `)
 
-            // Copiar dados da tabela original
-            await this.run(`
-              INSERT INTO produtos_temp 
-              SELECT * FROM produtos
-            `)
+            // Copiar dados da tabela original pelo NOME das colunas (a ordem das colunas pode diferir
+            // em bancos antigos, onde cor/tamanho/espessura foram adicionadas no final)
+            const colunasOrigem = (await this.all("PRAGMA table_info(produtos)")).map((col) => col.name)
+            const colunasDestino = (await this.all("PRAGMA table_info(produtos_temp)")).map((col) => col.name)
+            const colunasComuns = colunasDestino.filter((nome) => colunasOrigem.includes(nome)).join(", ")
+
+            await this.run(`INSERT INTO produtos_temp (${colunasComuns}) SELECT ${colunasComuns} FROM produtos`)
+
+            // Só remove a tabela original se TODOS os registros foram copiados
+            const totalOrigem = (await this.get("SELECT COUNT(*) AS total FROM produtos")).total
+            const totalCopiado = (await this.get("SELECT COUNT(*) AS total FROM produtos_temp")).total
+            if (totalOrigem !== totalCopiado) {
+              throw new Error(`Cópia incompleta de produtos (${totalCopiado} de ${totalOrigem})`)
+            }
 
             // Remover tabela original
             await this.run("DROP TABLE produtos")
@@ -687,31 +808,55 @@ class Database {
       },
     ]
 
-    for (const migration of migrations) {
-      try {
-        // Verificar se migração já foi executada
-        const existing = await this.get("SELECT * FROM migrations WHERE version = ?", [migration.version])
+    const executadas = new Set((await this.all("SELECT version FROM migrations")).map((linha) => linha.version))
+    const pendentes = migrations.filter((migration) => !executadas.has(migration.version))
 
-        if (!existing) {
+    if (pendentes.length === 0) {
+      console.log("ℹ️ No pending migrations")
+      return
+    }
+
+    // Antes de alterar a estrutura de um banco com dados, guarda uma cópia completa
+    try {
+      if (await this.temDados()) {
+        const copia = path.join(this.backupDir, `pre-migracao-${Date.now()}.db`)
+        await this.criarCopiaConsistente(copia)
+        console.log(`💾 Safety copy before migrations: ${copia}`)
+      }
+    } catch (error) {
+      console.error("❌ Could not create safety copy before migrations; skipping migrations:", error)
+      return
+    }
+
+    // Migrações que recriam tabelas exigem foreign keys desligadas (não pode mudar dentro de transação)
+    await this.run("PRAGMA foreign_keys = OFF")
+    try {
+      for (const migration of pendentes) {
+        try {
           console.log(`🔄 Running migration ${migration.version}: ${migration.description}`)
 
-          // Executar a migração
-          await migration.execute()
-
-          // Registrar migração como executada
-          await this.run("INSERT INTO migrations (version, description) VALUES (?, ?)", [
-            migration.version,
-            migration.description,
-          ])
+          // Cada migração é tudo ou nada: se falhar no meio, nada fica pela metade
+          await this.transaction(async () => {
+            await migration.execute()
+            await this.run("INSERT INTO migrations (version, description) VALUES (?, ?)", [
+              migration.version,
+              migration.description,
+            ])
+          })
 
           console.log(`✅ Migration ${migration.version} completed`)
-        } else {
-          console.log(`ℹ️ Migration ${migration.version} already executed`)
+        } catch (error) {
+          console.error(`❌ Migration ${migration.version} failed (changes were rolled back):`, error)
+          // Não parar o processo por falha de migração
         }
-      } catch (error) {
-        console.error(`❌ Migration ${migration.version} failed:`, error)
-        // Não parar o processo por falha de migração
       }
+
+      const violacoes = await this.all("PRAGMA foreign_key_check")
+      if (violacoes.length > 0) {
+        console.warn(`⚠️ ${violacoes.length} foreign key violation(s) found after migrations`)
+      }
+    } finally {
+      await this.run("PRAGMA foreign_keys = ON")
     }
   }
 
@@ -762,9 +907,27 @@ class Database {
     }
   }
 
+  // Espera uma transação de OUTRO fluxo terminar. Comandos da própria transação passam direto.
+  async aguardarTransacaoAlheia() {
+    while (this.transacaoAtiva && this.armazenamentoDeTransacao.getStore() !== this.transacaoAtiva.id) {
+      await this.transacaoAtiva.fim
+    }
+  }
+
+  // Executa um comando contando-o como "em andamento" (a transação só começa quando não há nenhum)
+  async executarComando(iniciar) {
+    await this.aguardarTransacaoAlheia()
+    this.comandosEmAndamento++
+    try {
+      return await new Promise(iniciar)
+    } finally {
+      this.comandosEmAndamento--
+    }
+  }
+
   // Executar query (wrapper para promisificar)
   run(sql, params = []) {
-    return new Promise((resolve, reject) => {
+    return this.executarComando((resolve, reject) => {
       this.db.run(sql, params, function (err) {
         if (err) {
           console.error("❌ SQL Error:", err.message)
@@ -780,7 +943,7 @@ class Database {
 
   // Buscar um registro
   get(sql, params = []) {
-    return new Promise((resolve, reject) => {
+    return this.executarComando((resolve, reject) => {
       this.db.get(sql, params, (err, row) => {
         if (err) {
           console.error("❌ SQL Error:", err.message)
@@ -794,7 +957,7 @@ class Database {
 
   // Buscar múltiplos registros
   all(sql, params = []) {
-    return new Promise((resolve, reject) => {
+    return this.executarComando((resolve, reject) => {
       this.db.all(sql, params, (err, rows) => {
         if (err) {
           console.error("❌ SQL Error:", err.message)
@@ -806,28 +969,71 @@ class Database {
     })
   }
 
-  // Executar transação
+  // Executar transação isolada: tudo ou nada, sem misturar com gravações de outros fluxos.
+  // Chamadas aninhadas (dentro da mesma transação) reaproveitam a transação aberta.
   async transaction(callback) {
+    if (this.transacaoAtiva && this.armazenamentoDeTransacao.getStore() === this.transacaoAtiva.id) {
+      return callback()
+    }
+
+    // Uma transação por vez
+    while (this.transacaoAtiva) {
+      await this.transacaoAtiva.fim
+    }
+
+    const id = this.proximoIdDeTransacao++
+    let liberar
+    const fim = new Promise((resolve) => {
+      liberar = resolve
+    })
+    this.transacaoAtiva = { id, fim }
+
     try {
-      await this.run("BEGIN TRANSACTION")
-      const result = await callback()
-      await this.run("COMMIT")
-      return result
-    } catch (error) {
-      await this.run("ROLLBACK")
-      throw error
+      // Novos comandos de outros fluxos já esperam; deixa terminar os que estavam em andamento
+      while (this.comandosEmAndamento > 0) {
+        await aguardar(1)
+      }
+
+      return await this.armazenamentoDeTransacao.run(id, async () => {
+        await this.run("BEGIN IMMEDIATE TRANSACTION")
+        try {
+          const resultado = await callback()
+          await this.run("COMMIT")
+          return resultado
+        } catch (error) {
+          try {
+            await this.run("ROLLBACK")
+          } catch (rollbackError) {
+            console.error("❌ ROLLBACK failed:", rollbackError.message)
+          }
+          throw error
+        }
+      })
+    } finally {
+      this.transacaoAtiva = null
+      liberar()
     }
   }
 
   // Criar backup
   async createBackup(tipo = "manual") {
     try {
+      // Backup de banco vazio não protege nada e, com a rotação, empurraria para fora backups bons
+      if (!(await this.temDados())) {
+        console.warn("⚠️ Backup skipped: database has no data")
+        return {
+          success: false,
+          skipped: true,
+          error: "O banco de dados está sem registros; o backup não foi criado para não substituir backups com dados.",
+        }
+      }
+
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, -5)
       const backupFileName = `erp-backup-${timestamp}.db`
       const backupPath = path.join(this.backupDir, backupFileName)
 
-      // Copiar arquivo do banco
-      await fs.promises.copyFile(this.dbPath, backupPath)
+      // Cópia consistente do banco (e verificada), mesmo com o sistema em uso
+      await this.criarCopiaConsistente(backupPath)
 
       // Obter tamanho do arquivo
       const stats = await fs.promises.stat(backupPath)
@@ -881,8 +1087,9 @@ class Database {
         }))
         .sort((a, b) => b.stat.mtime - a.stat.mtime)
 
-      // Manter apenas os últimos N backups
-      const filesToDelete = backupFiles.slice(keepCount)
+      // Manter apenas os últimos N backups, e nunca apagar o maior de todos (o mais completo)
+      const maior = backupFiles.reduce((acc, file) => (!acc || file.stat.size > acc.stat.size ? file : acc), null)
+      const filesToDelete = backupFiles.slice(keepCount).filter((file) => file !== maior)
 
       for (const file of filesToDelete) {
         await fs.promises.unlink(file.path)
@@ -899,6 +1106,8 @@ class Database {
 
   // Restaurar backup
   async restoreBackup(backupFileName) {
+    let conexaoFechada = false
+
     try {
       const backupPath = path.join(this.backupDir, backupFileName)
 
@@ -909,14 +1118,20 @@ class Database {
 
       console.log(`🔄 Starting restore from backup: ${backupFileName}`)
 
-      // Fazer backup do banco atual antes de restaurar
+      // Nunca substitui o banco por um arquivo danificado
+      if ((await verificarIntegridade(backupPath)) !== "ok") {
+        throw new Error("O arquivo de backup está danificado e não pode ser restaurado. Nada foi alterado.")
+      }
+
+      // Fazer backup do banco atual antes de restaurar (ele fica guardado, nunca é apagado)
       const currentBackupName = `pre-restore-${Date.now()}.db`
       const currentBackupPath = path.join(this.backupDir, currentBackupName)
-      await fs.promises.copyFile(this.dbPath, currentBackupPath)
+      await this.criarCopiaConsistente(currentBackupPath)
       console.log(`💾 Current database backed up as: ${currentBackupName}`)
 
       // Fechar conexão atual
       await this.close()
+      conexaoFechada = true
 
       // Restaurar backup
       await fs.promises.copyFile(backupPath, this.dbPath)
@@ -925,6 +1140,13 @@ class Database {
       // Reconectar
       await this.connect()
       console.log(`🔗 Database reconnected successfully`)
+
+      // Backups antigos podem ter estrutura antiga: atualiza tabelas e migrações (com cópia de segurança)
+      await this.createTables()
+      await this.runMigrations()
+
+      // close() parou o agendador de backups automáticos: precisa voltar a funcionar
+      await this.initializeBackupScheduler()
 
       // Backups antigos podem não ter a fila de sincronização; recria e avisa a sincronização
       try {
@@ -954,11 +1176,14 @@ class Database {
     } catch (error) {
       console.error("❌ Restore failed:", error)
 
-      // Tentar reconectar mesmo em caso de erro
-      try {
-        await this.connect()
-      } catch (reconnectError) {
-        console.error("❌ Failed to reconnect after restore error:", reconnectError)
+      // Se a conexão chegou a ser fechada, reconecta (e religa os backups automáticos)
+      if (conexaoFechada) {
+        try {
+          await this.connect()
+          await this.initializeBackupScheduler()
+        } catch (reconnectError) {
+          console.error("❌ Failed to reconnect after restore error:", reconnectError)
+        }
       }
 
       return { success: false, error: error.message }
@@ -1020,25 +1245,32 @@ class Database {
 
   // Fechar conexão (ATUALIZADO)
   async close() {
-    return new Promise(async (resolve) => {
-      // Parar agendador de backup
-      if (this.backupScheduler) {
+    // Deixa terminar uma transação em andamento (com limite de tempo) antes de fechar
+    if (this.transacaoAtiva) {
+      await Promise.race([this.transacaoAtiva.fim, aguardar(ESPERA_MAXIMA_NO_FECHAMENTO_MS)])
+    }
+
+    // Parar agendador de backup
+    if (this.backupScheduler) {
+      try {
         await this.backupScheduler.cleanup()
         console.log("🧹 Backup scheduler cleaned up")
+      } catch (error) {
+        console.error("❌ Error stopping backup scheduler:", error)
       }
+    }
 
-      if (this.db) {
-        this.db.close((err) => {
-          if (err) {
-            console.error("❌ Error closing database:", err)
-          } else {
-            console.log("🔒 Database connection closed")
-          }
-          resolve()
-        })
-      } else {
+    if (!this.db) return
+
+    await new Promise((resolve) => {
+      this.db.close((err) => {
+        if (err) {
+          console.error("❌ Error closing database:", err)
+        } else {
+          console.log("🔒 Database connection closed")
+        }
         resolve()
-      }
+      })
     })
   }
 

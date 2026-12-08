@@ -11,6 +11,8 @@ const IPCManager = require("./modules/IPCManager")
 const BackupManager = require("./modules/BackupManager")
 const SyncManager = require("./modules/SyncManager")
 
+const TEMPO_MAXIMO_DE_FECHAMENTO_MS = 15000
+
 class Application {
   constructor() {
     this.windowManager = null
@@ -95,7 +97,10 @@ class Application {
 
       event.preventDefault()
       this.isQuitting = true
-      this.cleanup().finally(() => app.quit())
+
+      // O fechamento nunca pode travar o sistema: após o prazo, sai de qualquer forma
+      const prazo = new Promise((resolve) => setTimeout(resolve, TEMPO_MAXIMO_DE_FECHAMENTO_MS))
+      Promise.race([this.cleanup(), prazo]).finally(() => app.quit())
     })
 
     // Configurações de segurança
@@ -182,10 +187,26 @@ class Application {
 // Instância global da aplicação
 const application = new Application()
 
-// Inicializar quando o Electron estiver pronto
-app.whenReady().then(() => {
-  application.initialize()
-})
+// Só pode haver UMA janela do sistema por computador: duas instâncias gravando no mesmo arquivo
+// de banco de dados podem causar erros de gravação e perda de dados.
+const instanciaUnica = app.requestSingleInstanceLock()
+
+if (!instanciaUnica) {
+  app.quit()
+} else {
+  app.on("second-instance", () => {
+    const janela = application.getMainWindow()
+    if (janela && !janela.isDestroyed()) {
+      if (janela.isMinimized()) janela.restore()
+      janela.focus()
+    }
+  })
+
+  // Inicializar quando o Electron estiver pronto
+  app.whenReady().then(() => {
+    application.initialize()
+  })
+}
 
 // Exportar para uso em outros módulos se necessário
 module.exports = application

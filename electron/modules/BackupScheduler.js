@@ -208,7 +208,11 @@ class BackupScheduler {
 
         const result = await database.createBackup("automatico")
 
-        if (result.success) {
+        if (result.skipped) {
+          // Banco sem registros: não é falha, e repetir não adianta
+          console.log(`ℹ️ Scheduled backup skipped: ${result.error}`)
+          success = true
+        } else if (result.success) {
           success = true
           console.log(`✅ Scheduled backup completed successfully: ${result.file}`)
 
