@@ -34,6 +34,11 @@ export function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       label: "Relatórios",
       icon: "relatorios",
     },
+    {
+      id: "sync",
+      label: "Nuvem",
+      icon: "sync",
+    },
   ]
 
   return (

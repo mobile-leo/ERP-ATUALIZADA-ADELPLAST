@@ -2,6 +2,11 @@ const sqlite3 = require("sqlite3").verbose()
 const path = require("path")
 const fs = require("fs")
 const { app } = require("electron")
+const { contarRegistros, encontrarBancosAntigos, perguntarERestaurar } = require("./legacyDiscovery")
+const { garantirEsquemaDeSincronizacao } = require("./syncSchema")
+
+const PASTA_COPIAS_DOCUMENTOS = "ADELPLAST-BACKUPS"
+const COPIAS_EM_DOCUMENTOS_MANTIDAS = 15
 
 class Database {
   constructor() {
@@ -10,6 +15,7 @@ class Database {
     this.backupDir = null
     this.isInitialized = false
     this.backupScheduler = null // Será inicializado depois
+    this.aposRestauracao = null // Gancho chamado após restaurar um backup local
   }
 
   // Inicializar banco de dados
@@ -29,6 +35,9 @@ class Database {
         fs.mkdirSync(this.backupDir, { recursive: true })
       }
 
+      // Se o banco está vazio/ausente mas há dados de uma instalação anterior, oferecer restauração
+      await this.recuperarDadosAntigosSeNecessario()
+
       // Conectar ao banco
       await this.connect()
 
@@ -37,6 +46,16 @@ class Database {
 
       // Executar migrações
       await this.runMigrations()
+
+      // Fila de sincronização com a nuvem (gatilhos); falha aqui não impede o uso do sistema
+      try {
+        await garantirEsquemaDeSincronizacao(this)
+      } catch (syncError) {
+        console.error("❌ Error preparing sync schema:", syncError)
+      }
+
+      // Cópia diária do banco fora da pasta do aplicativo
+      await this.garantirCopiaDiariaEmDocumentos()
 
       // Inicializar agendador de backup (NOVO)
       await this.initializeBackupScheduler()
@@ -50,6 +69,70 @@ class Database {
     } catch (error) {
       console.error("❌ Database initialization failed:", error)
       throw error
+    }
+  }
+
+  // Detecta banco vazio com dados antigos em outra pasta (ex.: nome do app mudou) e oferece restaurar
+  async recuperarDadosAntigosSeNecessario() {
+    try {
+      const atual = fs.existsSync(this.dbPath) ? await contarRegistros(this.dbPath) : null
+      if (atual && atual.total > 0) return false
+
+      const candidatos = await encontrarBancosAntigos(this.dbPath, app.getPath("appData"))
+      if (candidatos.length === 0) return false
+
+      return perguntarERestaurar(this.dbPath, candidatos)
+    } catch (error) {
+      console.error("❌ Error checking legacy databases:", error)
+      return false
+    }
+  }
+
+  // Pasta fora do app onde ficam cópias do banco (Documentos do usuário)
+  getPastaCopiasDocumentos() {
+    return path.join(app.getPath("documents"), PASTA_COPIAS_DOCUMENTOS)
+  }
+
+  // Mantém apenas as cópias mais recentes na pasta de Documentos
+  async limparCopiasAntigasEmDocumentos(pasta) {
+    const arquivos = (await fs.promises.readdir(pasta))
+      .filter((nome) => nome.startsWith("erp-backup-") && nome.endsWith(".db"))
+      .sort()
+      .reverse()
+
+    for (const nome of arquivos.slice(COPIAS_EM_DOCUMENTOS_MANTIDAS)) {
+      await fs.promises.unlink(path.join(pasta, nome))
+    }
+  }
+
+  // Copia um arquivo de backup para Documentos (melhor esforço; nunca interrompe o fluxo principal)
+  async copiarParaDocumentos(origem, nomeArquivo) {
+    try {
+      const pasta = this.getPastaCopiasDocumentos()
+      await fs.promises.mkdir(pasta, { recursive: true })
+      await fs.promises.copyFile(origem, path.join(pasta, nomeArquivo))
+      await this.limparCopiasAntigasEmDocumentos(pasta)
+    } catch (error) {
+      console.warn("⚠️ Could not copy backup to Documents:", error.message)
+    }
+  }
+
+  // Uma cópia por dia ao abrir o sistema, apenas se o banco tiver dados
+  async garantirCopiaDiariaEmDocumentos() {
+    try {
+      const contagem = await contarRegistros(this.dbPath)
+      if (!contagem || contagem.total === 0) return
+
+      const hoje = new Date().toISOString().slice(0, 10)
+      const pasta = this.getPastaCopiasDocumentos()
+      await fs.promises.mkdir(pasta, { recursive: true })
+
+      const jaTemHoje = (await fs.promises.readdir(pasta)).some((nome) => nome.startsWith(`erp-backup-${hoje}`))
+      if (jaTemHoje) return
+
+      await this.copiarParaDocumentos(this.dbPath, `erp-backup-${hoje}-abertura.db`)
+    } catch (error) {
+      console.warn("⚠️ Could not create daily copy in Documents:", error.message)
     }
   }
 
@@ -750,6 +833,9 @@ class Database {
       const stats = await fs.promises.stat(backupPath)
       const fileSize = stats.size
 
+      // Cópia extra fora da pasta do aplicativo
+      await this.copiarParaDocumentos(backupPath, backupFileName)
+
       // Registrar backup no log
       await this.run("INSERT INTO backup_logs (tipo, arquivo, tamanho, sucesso) VALUES (?, ?, ?, ?)", [
         tipo,
@@ -839,6 +925,18 @@ class Database {
       // Reconectar
       await this.connect()
       console.log(`🔗 Database reconnected successfully`)
+
+      // Backups antigos podem não ter a fila de sincronização; recria e avisa a sincronização
+      try {
+        await garantirEsquemaDeSincronizacao(this)
+        if (this.aposRestauracao) {
+          Promise.resolve(this.aposRestauracao()).catch((syncError) =>
+            console.error("❌ Sync reevaluation after restore failed:", syncError),
+          )
+        }
+      } catch (syncError) {
+        console.error("❌ Error preparing sync after restore:", syncError)
+      }
 
       // Registrar restauração no log
       try {

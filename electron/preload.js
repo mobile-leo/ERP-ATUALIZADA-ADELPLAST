@@ -56,6 +56,23 @@ contextBridge.exposeInMainWorld("electronAPI", {
     getStats: () => ipcRenderer.invoke("database:getStats"),
   },
 
+  // Sincronização com a nuvem (Supabase)
+  sync: {
+    getStatus: () => ipcRenderer.invoke("sync:getStatus"),
+    getConfig: () => ipcRenderer.invoke("sync:getConfig"),
+    saveConfig: (config) => ipcRenderer.invoke("sync:saveConfig", config),
+    testConnection: (config) => ipcRenderer.invoke("sync:testConnection", config),
+    syncNow: () => ipcRenderer.invoke("sync:syncNow"),
+    pushAll: () => ipcRenderer.invoke("sync:pushAll"),
+    restoreFromCloud: () => ipcRenderer.invoke("sync:restoreFromCloud"),
+    overwriteCloud: () => ipcRenderer.invoke("sync:overwriteCloud"),
+    onStatus: (callback) => {
+      const listener = (_event, status) => callback(status)
+      ipcRenderer.on("sync:status", listener)
+      return () => ipcRenderer.removeListener("sync:status", listener)
+    },
+  },
+
   // Dialog
   dialog: {
     showSaveDialog: (options) => ipcRenderer.invoke("dialog:showSaveDialog", options),

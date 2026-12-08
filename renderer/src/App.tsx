@@ -10,6 +10,7 @@ import { Vendas } from "../components/vendas/Vendas"
 import { ToastProvider, useToast } from "../components/common/ToastContext"
 import type { Cliente, Produto } from "../components/common/types"
 import { Relatorios } from "../components/relatorios/Relatorios"
+import { Sync } from "../components/sync/Sync"
 
 // Tipos para Electron API
 declare global {
@@ -674,6 +675,8 @@ function AppContent() {
         )
       case "relatorios":
         return <Relatorios clientes={clientes} produtos={produtos} />
+      case "sync":
+        return <Sync />
       default:
         return <Dashboard clientes={clientes} produtos={produtos} onGetVendas={handleGetVendas} />
     }

@@ -36,7 +36,32 @@ class IPCManager {
     // Handlers de relatórios
     this.setupRelatorioHandlers()
 
+    // Handlers de sincronização com a nuvem
+    this.setupSyncHandlers()
+
     console.log("✅ IPC handlers configured")
+  }
+
+  // Handlers de sincronização com a nuvem (Supabase)
+  setupSyncHandlers() {
+    const sync = () => this.app.getSyncManager()
+    const comoResposta = async (acao) => {
+      try {
+        return await acao()
+      } catch (error) {
+        console.error("❌ Sync IPC error:", error)
+        return { ok: false, mensagem: error.message }
+      }
+    }
+
+    ipcMain.handle("sync:getStatus", () => sync().obterStatus())
+    ipcMain.handle("sync:getConfig", () => sync().obterConfig())
+    ipcMain.handle("sync:saveConfig", (event, config) => comoResposta(() => sync().salvarConfig(config)))
+    ipcMain.handle("sync:testConnection", (event, config) => comoResposta(() => sync().testarConexao(config)))
+    ipcMain.handle("sync:syncNow", () => comoResposta(() => sync().sincronizarAgora()))
+    ipcMain.handle("sync:pushAll", () => comoResposta(() => sync().reenviarTudo()))
+    ipcMain.handle("sync:restoreFromCloud", () => comoResposta(() => sync().restaurarDaNuvem()))
+    ipcMain.handle("sync:overwriteCloud", () => comoResposta(() => sync().substituirNuvem()))
   }
 
   // Handlers de navegação
@@ -51,6 +76,7 @@ class IPCManager {
         produtos: "SISTEMA ADELPLAST - Produtos",
         vendas: "SISTEMA ADELPLAST - Vendas",
         relatorios: "SISTEMA ADELPLAST - Relatórios",
+        sync: "SISTEMA ADELPLAST - Nuvem",
       }
 
       const mainWindow = this.app.getMainWindow()

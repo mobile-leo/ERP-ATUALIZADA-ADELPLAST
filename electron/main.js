@@ -9,6 +9,7 @@ const MenuManager = require("./modules/MenuManager")
 const ShortcutManager = require("./modules/ShortcutManager")
 const IPCManager = require("./modules/IPCManager")
 const BackupManager = require("./modules/BackupManager")
+const SyncManager = require("./modules/SyncManager")
 
 class Application {
   constructor() {
@@ -17,7 +18,9 @@ class Application {
     this.shortcutManager = null
     this.ipcManager = null
     this.backupManager = null
+    this.syncManager = new SyncManager()
     this.currentPage = "dashboard"
+    this.isQuitting = false
   }
 
   // Inicializar aplicação
@@ -29,6 +32,12 @@ class Application {
       await database.initialize()
       console.log("✅ Database initialized")
 
+      // Sincronização com a nuvem: reconcilia ANTES de a janela carregar os dados
+      // (se o banco estiver vazio e houver dados na nuvem, eles são restaurados aqui)
+      database.aposRestauracao = () => this.syncManager.aposRestauracaoLocal()
+      await this.syncManager.initialize({ getMainWindow: () => this.getMainWindow() })
+      console.log("✅ Cloud sync initialized")
+
       // Inicializar gerenciadores
       this.windowManager = new WindowManager()
       this.menuManager = new MenuManager(this)
@@ -39,6 +48,7 @@ class Application {
       // Criar janela principal
       await this.windowManager.createMainWindow()
       console.log("✅ Main window created")
+      this.syncManager.aoJanelaPronta()
 
       // Configurar menu
       this.menuManager.createApplicationMenu()
@@ -73,16 +83,19 @@ class Application {
     })
 
     // Evento de fechar todas as janelas
-    app.on("window-all-closed", async () => {
-      await this.cleanup()
+    app.on("window-all-closed", () => {
       if (process.platform !== "darwin") {
         app.quit()
       }
     })
 
-    // Evento antes de sair
-    app.on("before-quit", async () => {
-      await this.cleanup()
+    // Evento antes de sair: envia o que falta para a nuvem e fecha o banco, depois sai de verdade
+    app.on("before-quit", (event) => {
+      if (this.isQuitting) return
+
+      event.preventDefault()
+      this.isQuitting = true
+      this.cleanup().finally(() => app.quit())
     })
 
     // Configurações de segurança
@@ -113,9 +126,14 @@ class Application {
     this.currentPage = page
   }
 
-  // Obter janela principal
+  // Obter janela principal (pode ser nula durante a inicialização)
   getMainWindow() {
-    return this.windowManager.getMainWindow()
+    return this.windowManager ? this.windowManager.getMainWindow() : null
+  }
+
+  // Obter gerenciador de sincronização
+  getSyncManager() {
+    return this.syncManager
   }
 
   // Obter gerenciador de backup
@@ -140,6 +158,10 @@ class Application {
     console.log("🧹 Starting application cleanup...")
 
     try {
+      // Último envio para a nuvem (com limite de tempo para não travar o fechamento)
+      await this.syncManager.finalizar()
+      console.log("✅ Cloud sync finalized")
+
       // Desregistrar atalhos
       if (this.shortcutManager) {
         this.shortcutManager.unregisterAll()
