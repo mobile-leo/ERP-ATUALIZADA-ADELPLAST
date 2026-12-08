@@ -44,19 +44,89 @@ async function contarRegistros(arquivo, { somenteLeitura = true } = {}) {
   return contagem
 }
 
+const crypto = require("crypto")
+
+const EXTENSAO_DO_HASH = ".sha256"
+
+// Impressão digital (SHA-256) de um arquivo
+function calcularHash(arquivo) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256")
+    fs.createReadStream(arquivo)
+      .on("data", (pedaco) => hash.update(pedaco))
+      .on("end", () => resolve(hash.digest("hex")))
+      .on("error", reject)
+  })
+}
+
+// Grava, ao lado do backup, a impressão digital calculada no momento da criação
+async function gravarHash(arquivo, hash) {
+  await fs.promises.writeFile(arquivo + EXTENSAO_DO_HASH, hash || (await calcularHash(arquivo)), "utf8")
+}
+
+// Compara o arquivo com a impressão digital guardada na criação.
+// Retorna true (confere), false (foi alterado depois de criado) ou null (não há impressão guardada).
+async function hashConfere(arquivo) {
+  let esperado
+  try {
+    esperado = (await fs.promises.readFile(arquivo + EXTENSAO_DO_HASH, "utf8")).trim()
+  } catch {
+    return null
+  }
+  return (await calcularHash(arquivo)) === esperado
+}
+
+async function removerHash(arquivo) {
+  await fs.promises.rm(arquivo + EXTENSAO_DO_HASH, { force: true })
+}
+
+const CABECALHO_SQLITE = "SQLite format 3\0"
+
+// Todo arquivo SQLite válido começa com este texto. Um arquivo sem ele (vazio, truncado ou sobrescrito)
+// é exatamente o que "nem é reconhecido como banco de dados".
+function temCabecalhoSqlite(arquivo) {
+  try {
+    const descritor = fs.openSync(arquivo, "r")
+    try {
+      const buffer = Buffer.alloc(CABECALHO_SQLITE.length)
+      const lidos = fs.readSync(descritor, buffer, 0, buffer.length, 0)
+      return lidos === buffer.length && buffer.toString("latin1") === CABECALHO_SQLITE
+    } finally {
+      fs.closeSync(descritor)
+    }
+  } catch {
+    return false
+  }
+}
+
 // Retorna "ok", "corrompido" ou "indeterminado" (quando não foi possível abrir por outro motivo,
 // como arquivo em uso: nesse caso nada deve ser descartado).
-async function verificarIntegridade(arquivo, { somenteLeitura = true } = {}) {
+// Com completa=true (use em BACKUPS) faz a verificação mais rígida: o arquivo precisa ter conteúdo, o
+// cabeçalho do SQLite e passar em PRAGMA integrity_check (confere também índices e todas as páginas).
+// Sem completa usa o quick_check, mais rápido, adequado ao banco em uso na abertura.
+async function verificarIntegridade(arquivo, { somenteLeitura = true, completa = false } = {}) {
+  if (completa) {
+    let tamanho = 0
+    try {
+      tamanho = fs.statSync(arquivo).size
+    } catch {
+      return "indeterminado"
+    }
+    if (tamanho === 0 || !temCabecalhoSqlite(arquivo)) return "corrompido"
+  }
+
   const { db, erro } = await abrirBanco(arquivo, somenteLeitura)
   if (!db) return erroIndicaCorrupcao(erro) ? "corrompido" : "indeterminado"
 
+  const comando = completa ? "PRAGMA integrity_check" : "PRAGMA quick_check"
   const resultado = await new Promise((resolver) => {
-    db.all("PRAGMA quick_check", (erroConsulta, linhas) => {
+    db.all(comando, (erroConsulta, linhas) => {
       if (erroConsulta) {
         resolver(erroIndicaCorrupcao(erroConsulta) ? "corrompido" : "indeterminado")
         return
       }
-      resolver(linhas.length === 1 && linhas[0].quick_check === "ok" ? "ok" : "corrompido")
+      const primeira = linhas.length > 0 ? Object.values(linhas[0])[0] : null
+      resolver(linhas.length === 1 && primeira === "ok" ? "ok" : "corrompido")
     })
   })
 
@@ -154,7 +224,8 @@ function formatarDataHora(data) {
 // Escolhe o melhor candidato que passa na verificação de integridade.
 async function escolherCandidatoSaudavel(candidatos) {
   for (const candidato of ordenarCandidatos(candidatos)) {
-    if ((await verificarIntegridade(candidato.arquivo)) === "ok") return candidato
+    if ((await hashConfere(candidato.arquivo)) === false) continue
+    if ((await verificarIntegridade(candidato.arquivo, { completa: true })) === "ok") return candidato
   }
   return null
 }
@@ -206,6 +277,11 @@ async function perguntarERestaurar(caminhoBancoAtual, candidatos, { corrompido =
 module.exports = {
   contarRegistros,
   verificarIntegridade,
+  temCabecalhoSqlite,
+  calcularHash,
+  gravarHash,
+  hashConfere,
+  removerHash,
   encontrarBancosAntigos,
   encontrarBackups,
   perguntarERestaurar,

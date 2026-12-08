@@ -6,6 +6,10 @@ const { app } = require("electron")
 const {
   contarRegistros,
   verificarIntegridade,
+  calcularHash,
+  gravarHash,
+  hashConfere,
+  removerHash,
   encontrarBancosAntigos,
   encontrarBackups,
   perguntarERestaurar,
@@ -16,6 +20,8 @@ const PASTA_COPIAS_DOCUMENTOS = "ADELPLAST-BACKUPS"
 const COPIAS_EM_DOCUMENTOS_MANTIDAS = 15
 const TABELAS_COM_DADOS = ["clientes", "produtos", "vendas", "funcionarios"]
 const ESPERA_MAXIMA_NO_FECHAMENTO_MS = 8000
+const BACKUPS_AUDITADOS_POR_PASTA = 3
+const TAMANHO_MAXIMO_VERIFICACAO_COMPLETA = 300 * 1024 * 1024
 
 const aguardar = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -71,6 +77,9 @@ class Database {
       } catch (syncError) {
         console.error("❌ Error preparing sync schema:", syncError)
       }
+
+      // Revisa os backups existentes: separa os danificados e garante que haja pelo menos um saudável
+      await this.auditarBackups()
 
       // Cópia diária do banco fora da pasta do aplicativo
       await this.garantirCopiaDiariaEmDocumentos()
@@ -163,6 +172,7 @@ class Database {
     for (const item of arquivos.slice(manter)) {
       if (item.nome === maior.nome) continue
       await fs.promises.unlink(path.join(pasta, item.nome))
+      await removerHash(path.join(pasta, item.nome))
     }
   }
 
@@ -171,10 +181,26 @@ class Database {
     try {
       const pasta = this.getPastaCopiasDocumentos()
       await fs.promises.mkdir(pasta, { recursive: true })
-      await fs.promises.copyFile(origem, path.join(pasta, nomeArquivo))
-      await this.limparArquivosAntigos(pasta, COPIAS_EM_DOCUMENTOS_MANTIDAS)
+
+      // A cópia só vale se for idêntica (hash) à origem; tenta de novo uma vez e, se não bater, descarta
+      const destino = path.join(pasta, nomeArquivo)
+      const esperado = await this.hashDoArquivo(origem)
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        await fs.promises.copyFile(origem, destino)
+        if ((await this.hashDoArquivo(destino)) === esperado) {
+          await gravarHash(destino, esperado)
+          await this.limparArquivosAntigos(pasta, COPIAS_EM_DOCUMENTOS_MANTIDAS)
+          return true
+        }
+      }
+
+      await fs.promises.rm(destino, { force: true })
+      await removerHash(destino)
+      this.avisarProblemaDeBackup("A cópia do backup em Documentos não ficou idêntica ao original e foi descartada.")
+      return false
     } catch (error) {
       console.warn("⚠️ Could not copy backup to Documents:", error.message)
+      return false
     }
   }
 
@@ -187,10 +213,13 @@ class Database {
       const pasta = this.getPastaCopiasDocumentos()
       await fs.promises.mkdir(pasta, { recursive: true })
 
-      const jaTemHoje = (await fs.promises.readdir(pasta)).some((nome) => nome.startsWith(`erp-backup-${hoje}`))
+      // Só conta como "já existe" um arquivo .db válido de hoje (os separados como .corrompido não contam)
+      const jaTemHoje = (await fs.promises.readdir(pasta)).some(
+        (nome) => nome.startsWith(`erp-backup-${hoje}`) && nome.endsWith(".db"),
+      )
       if (jaTemHoje) return
 
-      await this.criarCopiaConsistente(path.join(pasta, `erp-backup-${hoje}-abertura.db`))
+      await this.criarCopiaConsistente(path.join(pasta, `erp-backup-${hoje}-abertura.db`), { exigirDados: true })
       await this.limparArquivosAntigos(pasta, COPIAS_EM_DOCUMENTOS_MANTIDAS)
     } catch (error) {
       console.warn("⚠️ Could not create daily copy in Documents:", error.message)
@@ -213,7 +242,10 @@ class Database {
 
   // Cria uma cópia CONSISTENTE do banco em uso (VACUUM INTO espera transações terminarem).
   // Se não for possível, copia o arquivo; em ambos os casos a cópia é verificada.
-  async criarCopiaConsistente(destino) {
+  // A cópia só é aceita se: tiver o cabeçalho de um banco SQLite, passar no integrity_check completo e,
+  // quando exigirDados=true, contiver registros. Caso contrário é descartada e a operação falha,
+  // para que um backup ruim nunca seja confundido com um bom (nem empurre backups bons para fora).
+  async criarCopiaConsistente(destino, { exigirDados = false } = {}) {
     await fs.promises.rm(destino, { force: true })
 
     try {
@@ -223,9 +255,101 @@ class Database {
       await fs.promises.copyFile(this.dbPath, destino)
     }
 
-    if ((await verificarIntegridade(destino)) !== "ok") {
+    const descartar = async (motivo) => {
       await fs.promises.rm(destino, { force: true })
-      throw new Error("A cópia do banco de dados não passou na verificação de integridade.")
+      throw new Error(motivo)
+    }
+
+    if ((await verificarIntegridade(destino, { completa: true })) !== "ok") {
+      await descartar("A cópia do banco de dados não passou na verificação completa de integridade e foi descartada.")
+    }
+
+    if (exigirDados) {
+      const contagem = await contarRegistros(destino)
+      if (!contagem || contagem.total === 0) {
+        await descartar("A cópia do banco de dados saiu sem registros e foi descartada.")
+      }
+    }
+
+    // Impressão digital guardada ao lado: qualquer alteração posterior no arquivo será detectada
+    await gravarHash(destino)
+  }
+
+  // Impressão digital do arquivo, para conferir que uma cópia é idêntica à origem
+  hashDoArquivo(arquivo) {
+    return calcularHash(arquivo)
+  }
+
+  // Avisa o usuário (e o log) sobre um problema nos backups
+  avisarProblemaDeBackup(mensagem) {
+    console.error(`❌ ${mensagem}`)
+    try {
+      const { Notification } = require("electron")
+      new Notification({ title: "Atenção: backup com problema", body: mensagem, silent: false }).show()
+    } catch {
+      // notificação indisponível: o aviso já foi para o log
+    }
+  }
+
+  // Revisa os backups mais recentes (local e Documentos). Um arquivo que não passa no integrity_check
+  // é separado (renomeado, nunca apagado) para não ser confundido com um backup bom. Se não restar
+  // nenhum backup local saudável e houver dados, cria um novo na hora.
+  async auditarBackups() {
+    try {
+      const pastas = [this.backupDir, this.getPastaCopiasDocumentos()]
+      const saudaveisPorPasta = new Map()
+      let separados = 0
+
+      for (const pasta of pastas) {
+        let nomes = []
+        try {
+          nomes = await fs.promises.readdir(pasta)
+        } catch {
+          saudaveisPorPasta.set(pasta, 0)
+          continue
+        }
+
+        const recentes = nomes
+          .filter((nome) => nome.startsWith("erp-backup-") && nome.endsWith(".db"))
+          .map((nome) => ({ nome, caminho: path.join(pasta, nome), stat: fs.statSync(path.join(pasta, nome)) }))
+          .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
+          .slice(0, BACKUPS_AUDITADOS_POR_PASTA)
+
+        let saudaveis = 0
+        for (const arquivo of recentes) {
+          const completa = arquivo.stat.size <= TAMANHO_MAXIMO_VERIFICACAO_COMPLETA
+
+          // Alterado depois de criado (impressão digital não confere) ou estruturalmente danificado
+          const alterado = (await hashConfere(arquivo.caminho)) === false
+          const resultado = alterado ? "corrompido" : await verificarIntegridade(arquivo.caminho, { completa })
+
+          if (resultado === "ok") {
+            saudaveis++
+          } else if (resultado === "corrompido") {
+            await fs.promises.rename(arquivo.caminho, `${arquivo.caminho}.corrompido-${Date.now()}`)
+            await removerHash(arquivo.caminho)
+            separados++
+          }
+        }
+        saudaveisPorPasta.set(pasta, saudaveis)
+      }
+
+      if (separados > 0) {
+        this.avisarProblemaDeBackup(
+          `${separados} backup(s) recente(s) estavam danificados e foram separados (renomeados com ".corrompido"). ` +
+            "Eles não serão usados em restaurações.",
+        )
+      }
+
+      if ((await this.temDados()) && saudaveisPorPasta.get(this.backupDir) === 0) {
+        console.warn("⚠️ Nenhum backup local saudável encontrado; criando um novo agora")
+        const resultado = await this.createBackup("recuperacao")
+        if (!resultado.success) {
+          this.avisarProblemaDeBackup(`Não foi possível criar um backup saudável agora: ${resultado.error}`)
+        }
+      }
+    } catch (error) {
+      console.error("❌ Error auditing backups:", error)
     }
   }
 
@@ -1033,7 +1157,7 @@ class Database {
       const backupPath = path.join(this.backupDir, backupFileName)
 
       // Cópia consistente do banco (e verificada), mesmo com o sistema em uso
-      await this.criarCopiaConsistente(backupPath)
+      await this.criarCopiaConsistente(backupPath, { exigirDados: true })
 
       // Obter tamanho do arquivo
       const stats = await fs.promises.stat(backupPath)
@@ -1093,6 +1217,7 @@ class Database {
 
       for (const file of filesToDelete) {
         await fs.promises.unlink(file.path)
+        await removerHash(file.path)
         console.log(`🗑️ Deleted old backup: ${file.name}`)
       }
 
@@ -1119,7 +1244,10 @@ class Database {
       console.log(`🔄 Starting restore from backup: ${backupFileName}`)
 
       // Nunca substitui o banco por um arquivo danificado
-      if ((await verificarIntegridade(backupPath)) !== "ok") {
+      if ((await hashConfere(backupPath)) === false) {
+        throw new Error("O arquivo de backup foi alterado depois de criado e não pode ser restaurado. Nada foi alterado.")
+      }
+      if ((await verificarIntegridade(backupPath, { completa: true })) !== "ok") {
         throw new Error("O arquivo de backup está danificado e não pode ser restaurado. Nada foi alterado.")
       }
 
