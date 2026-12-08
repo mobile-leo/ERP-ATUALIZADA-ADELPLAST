@@ -6,12 +6,18 @@
 -- Pode ser executado mais de uma vez (usa "if not exists").
 --
 -- Como funciona:
---   * Toda tabela tem a coluna user_id (dono dos dados) e a chave
---     primaria e (user_id, id). O "id" e o mesmo id usado no SQLite.
+--   * Cada tabela tem a mesma chave "id" do SQLite local.
 --   * Datas ficam como TEXT para o dado voltar IDENTICO ao que estava
 --     no SQLite (sem conversao de fuso horario).
 --   * Nao ha chaves estrangeiras de proposito: o app envia os registros
 --     em lotes e a ordem de chegada nao deve causar erro.
+--
+-- SE VOCE JA EXECUTOU A VERSAO ANTERIOR DESTES SQLs (com coluna user_id),
+-- rode antes, uma unica vez, o comando abaixo (remova os "--"):
+--
+-- drop table if exists
+--   public.vendas_itens, public.vendas, public.produtos,
+--   public.clientes, public.funcionarios, public.sync_meta cascade;
 -- =====================================================================
 
 -- Funcao que carimba a hora em que o registro chegou na nuvem.
@@ -30,9 +36,10 @@ $$;
 -- sync_meta: identifica de qual banco local vieram os dados na nuvem.
 -- O app usa isso para perceber quando abriu um banco "novo/vazio" e
 -- oferecer a restauracao em vez de sobrescrever a nuvem.
+-- Sempre tem no maximo UMA linha (id = 1).
 -- ---------------------------------------------------------------------
 create table if not exists public.sync_meta (
-  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  id smallint primary key default 1 check (id = 1),
   db_uuid text not null,
   versao_app text,
   resumo jsonb,
@@ -44,8 +51,7 @@ create table if not exists public.sync_meta (
 -- clientes
 -- ---------------------------------------------------------------------
 create table if not exists public.clientes (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   nome text not null,
   telefone text,
   email text,
@@ -54,16 +60,14 @@ create table if not exists public.clientes (
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- produtos
 -- ---------------------------------------------------------------------
 create table if not exists public.produtos (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   custom_id text,
   nome text not null,
   preco double precision not null default 0,
@@ -75,31 +79,27 @@ create table if not exists public.produtos (
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- funcionarios
 -- ---------------------------------------------------------------------
 create table if not exists public.funcionarios (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   nome text not null,
   tipo text not null,
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- vendas
 -- ---------------------------------------------------------------------
 create table if not exists public.vendas (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   cliente_id bigint not null,
   total double precision not null default 0,
   data_venda text,
@@ -110,23 +110,20 @@ create table if not exists public.vendas (
   frete double precision default 0,
   desconto double precision default 0,
   forma_pagamento text,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- vendas_itens
 -- ---------------------------------------------------------------------
 create table if not exists public.vendas_itens (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   venda_id bigint not null,
   produto_id bigint not null,
   quantidade bigint not null default 0,
   preco_unitario double precision not null default 0,
   subtotal double precision not null default 0,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------

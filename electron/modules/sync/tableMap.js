@@ -58,8 +58,8 @@ const COLUNAS = {
 }
 
 // SQLite -> Supabase
-function linhaParaNuvem(tabela, linha, userId) {
-  const saida = { user_id: userId }
+function linhaParaNuvem(tabela, linha) {
+  const saida = {}
 
   for (const [coluna, tipo] of Object.entries(COLUNAS[tabela])) {
     const valor = linha[coluna]

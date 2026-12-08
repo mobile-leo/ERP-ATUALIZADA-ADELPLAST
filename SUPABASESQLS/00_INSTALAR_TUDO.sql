@@ -6,14 +6,14 @@
 -- arquivo. Cole TUDO no SQL Editor do Supabase e clique em "Run".
 -- (Se preferir, rode os tres arquivos separados, nessa ordem.)
 --
--- ANTES de rodar, no painel do Supabase:
---   1. Authentication > Users > "Add user" > "Create new user"
---      Informe e-mail e senha e marque "Auto Confirm User".
---      Esse e-mail/senha serao usados pelo app (tela "Nuvem").
---   2. Authentication > Sign In / Providers > desligue
---      "Allow new users to sign up" (so voce cria usuarios).
---   3. Project Settings > API: copie a "Project URL" e a chave
---      "anon public" (ou "publishable"). NUNCA use a service_role.
+-- ANTES de rodar: nada a configurar.
+-- DEPOIS de rodar, em Project Settings > API copie:
+--   * Project URL
+--   * a chave "service_role" (secret)
+-- e informe os dois na tela "Nuvem" do sistema.
+--
+-- SE JA RODOU A VERSAO ANTERIOR (com coluna user_id): leia o aviso no
+-- comeco do bloco 01_tabelas.sql abaixo antes de executar.
 --
 -- Pode ser executado varias vezes sem problema.
 -- =====================================================================
@@ -27,12 +27,18 @@
 -- Pode ser executado mais de uma vez (usa "if not exists").
 --
 -- Como funciona:
---   * Toda tabela tem a coluna user_id (dono dos dados) e a chave
---     primaria e (user_id, id). O "id" e o mesmo id usado no SQLite.
+--   * Cada tabela tem a mesma chave "id" do SQLite local.
 --   * Datas ficam como TEXT para o dado voltar IDENTICO ao que estava
 --     no SQLite (sem conversao de fuso horario).
 --   * Nao ha chaves estrangeiras de proposito: o app envia os registros
 --     em lotes e a ordem de chegada nao deve causar erro.
+--
+-- SE VOCE JA EXECUTOU A VERSAO ANTERIOR DESTES SQLs (com coluna user_id),
+-- rode antes, uma unica vez, o comando abaixo (remova os "--"):
+--
+-- drop table if exists
+--   public.vendas_itens, public.vendas, public.produtos,
+--   public.clientes, public.funcionarios, public.sync_meta cascade;
 -- =====================================================================
 
 -- Funcao que carimba a hora em que o registro chegou na nuvem.
@@ -51,9 +57,10 @@ $$;
 -- sync_meta: identifica de qual banco local vieram os dados na nuvem.
 -- O app usa isso para perceber quando abriu um banco "novo/vazio" e
 -- oferecer a restauracao em vez de sobrescrever a nuvem.
+-- Sempre tem no maximo UMA linha (id = 1).
 -- ---------------------------------------------------------------------
 create table if not exists public.sync_meta (
-  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  id smallint primary key default 1 check (id = 1),
   db_uuid text not null,
   versao_app text,
   resumo jsonb,
@@ -65,8 +72,7 @@ create table if not exists public.sync_meta (
 -- clientes
 -- ---------------------------------------------------------------------
 create table if not exists public.clientes (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   nome text not null,
   telefone text,
   email text,
@@ -75,16 +81,14 @@ create table if not exists public.clientes (
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- produtos
 -- ---------------------------------------------------------------------
 create table if not exists public.produtos (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   custom_id text,
   nome text not null,
   preco double precision not null default 0,
@@ -96,31 +100,27 @@ create table if not exists public.produtos (
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- funcionarios
 -- ---------------------------------------------------------------------
 create table if not exists public.funcionarios (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   nome text not null,
   tipo text not null,
   data_cadastro text,
   data_atualizacao text,
   ativo boolean not null default true,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- vendas
 -- ---------------------------------------------------------------------
 create table if not exists public.vendas (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   cliente_id bigint not null,
   total double precision not null default 0,
   data_venda text,
@@ -131,23 +131,20 @@ create table if not exists public.vendas (
   frete double precision default 0,
   desconto double precision default 0,
   forma_pagamento text,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
 -- vendas_itens
 -- ---------------------------------------------------------------------
 create table if not exists public.vendas_itens (
-  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  id bigint not null,
+  id bigint primary key,
   venda_id bigint not null,
   produto_id bigint not null,
   quantidade bigint not null default 0,
   preco_unitario double precision not null default 0,
   subtotal double precision not null default 0,
-  sincronizado_em timestamptz not null default now(),
-  primary key (user_id, id)
+  sincronizado_em timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------
@@ -174,41 +171,42 @@ $$;
 -- ADELPLAST ERP - Espelho na nuvem (Supabase)
 -- 02_indices.sql
 --
--- Indices de apoio. A chave primaria (user_id, id) ja cobre a
--- sincronizacao; estes ajudam consultas manuais e a restauracao.
--- Pode ser executado mais de uma vez.
+-- Indices de apoio para consultas manuais. A chave primaria (id) ja
+-- cobre a sincronizacao. Pode ser executado mais de uma vez.
 -- =====================================================================
 
-create index if not exists idx_clientes_user_nome
-  on public.clientes (user_id, nome);
+create index if not exists idx_clientes_nome
+  on public.clientes (nome);
 
-create index if not exists idx_produtos_user_nome
-  on public.produtos (user_id, nome);
+create index if not exists idx_produtos_nome
+  on public.produtos (nome);
 
-create index if not exists idx_funcionarios_user_nome
-  on public.funcionarios (user_id, nome);
+create index if not exists idx_funcionarios_nome
+  on public.funcionarios (nome);
 
-create index if not exists idx_vendas_user_cliente
-  on public.vendas (user_id, cliente_id);
+create index if not exists idx_vendas_cliente
+  on public.vendas (cliente_id);
 
-create index if not exists idx_vendas_user_data
-  on public.vendas (user_id, data_venda);
+create index if not exists idx_vendas_data
+  on public.vendas (data_venda);
 
-create index if not exists idx_vendas_itens_user_venda
-  on public.vendas_itens (user_id, venda_id);
+create index if not exists idx_vendas_itens_venda
+  on public.vendas_itens (venda_id);
 
-create index if not exists idx_vendas_itens_user_produto
-  on public.vendas_itens (user_id, produto_id);
+create index if not exists idx_vendas_itens_produto
+  on public.vendas_itens (produto_id);
 
 -- >>>>>>>>>> 03_seguranca_rls.sql
 -- =====================================================================
 -- ADELPLAST ERP - Espelho na nuvem (Supabase)
 -- 03_seguranca_rls.sql
 --
--- Liga o RLS (Row Level Security) em todas as tabelas.
--- Resultado: so quem estiver LOGADO (e-mail/senha) enxerga e grava, e
--- apenas as linhas onde user_id = ao seu proprio usuario.
--- A chave "anon" (publica) sozinha NAO consegue ler nem gravar nada.
+-- Liga o RLS (Row Level Security) em todas as tabelas e NAO cria
+-- nenhuma politica de acesso. Resultado:
+--   * A chave "anon" (publica) e qualquer usuario logado NAO conseguem
+--     ler nem gravar nada nestas tabelas.
+--   * Somente a chave "service_role" (secreta, usada pelo app do
+--     cliente) acessa os dados, porque ela ignora o RLS.
 --
 -- Pode ser executado mais de uma vez.
 -- =====================================================================
@@ -220,17 +218,7 @@ begin
   foreach t in array array['sync_meta', 'clientes', 'produtos', 'funcionarios', 'vendas', 'vendas_itens']
   loop
     execute format('alter table public.%I enable row level security', t);
-
-    execute format('drop policy if exists %I on public.%I', 'dono_' || t, t);
-    execute format(
-      'create policy %I on public.%I for all to authenticated '
-      'using ((select auth.uid()) = user_id) '
-      'with check ((select auth.uid()) = user_id)',
-      'dono_' || t, t
-    );
-
-    execute format('revoke all on public.%I from anon', t);
-    execute format('grant select, insert, update, delete on public.%I to authenticated', t);
+    execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
 end
 $$;

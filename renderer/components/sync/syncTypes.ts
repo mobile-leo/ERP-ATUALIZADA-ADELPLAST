@@ -20,18 +20,14 @@ export interface SyncStatus {
 export interface SyncConfig {
   enabled: boolean
   url: string
-  anonKey: string
-  email: string
   intervalSec: number
-  hasPassword: boolean
+  hasKey: boolean
 }
 
 export interface SyncConfigInput {
   enabled: boolean
   url: string
-  anonKey: string
-  email: string
-  password: string
+  serviceKey: string
   intervalSec: number
 }
 

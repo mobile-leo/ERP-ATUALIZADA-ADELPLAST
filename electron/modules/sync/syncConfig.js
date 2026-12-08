@@ -7,8 +7,6 @@ const NOME_DO_ARQUIVO = "sync-config.json"
 const PADRAO = {
   enabled: false,
   url: "",
-  anonKey: "",
-  email: "",
   intervalSec: 60,
 }
 
@@ -16,41 +14,46 @@ function caminhoDoArquivo() {
   return path.join(app.getPath("userData"), NOME_DO_ARQUIVO)
 }
 
-function criptografar(senha) {
-  if (!senha) return {}
+// A chave service_role é secreta: fica criptografada pelo sistema (DPAPI no Windows) quando possível
+function criptografar(chave) {
+  if (!chave) return {}
   if (safeStorage.isEncryptionAvailable()) {
-    return { passwordEnc: safeStorage.encryptString(senha).toString("base64") }
+    return { serviceKeyEnc: safeStorage.encryptString(chave).toString("base64") }
   }
-  return { passwordPlain: senha }
+  return { serviceKeyPlain: chave }
 }
 
 function descriptografar(bruto) {
   try {
-    if (bruto.passwordEnc) return safeStorage.decryptString(Buffer.from(bruto.passwordEnc, "base64"))
-    if (bruto.passwordPlain) return bruto.passwordPlain
+    if (bruto.serviceKeyEnc) return safeStorage.decryptString(Buffer.from(bruto.serviceKeyEnc, "base64"))
+    if (bruto.serviceKeyPlain) return bruto.serviceKeyPlain
   } catch (error) {
-    console.error("❌ Could not decrypt sync password:", error.message)
+    console.error("❌ Could not decrypt sync key:", error.message)
   }
   return ""
 }
 
-// Retorna a configuração com a senha já descriptografada (uso interno do processo principal)
+// Retorna a configuração com a chave já descriptografada (uso interno do processo principal)
 function carregar() {
   try {
     const arquivo = caminhoDoArquivo()
-    if (!fs.existsSync(arquivo)) return { ...PADRAO, password: "" }
+    if (!fs.existsSync(arquivo)) return { ...PADRAO, serviceKey: "" }
 
     const bruto = JSON.parse(fs.readFileSync(arquivo, "utf8"))
-    return { ...PADRAO, ...bruto, password: descriptografar(bruto) }
+    return {
+      enabled: Boolean(bruto.enabled),
+      url: bruto.url || "",
+      intervalSec: bruto.intervalSec || PADRAO.intervalSec,
+      serviceKey: descriptografar(bruto),
+    }
   } catch (error) {
     console.error("❌ Could not read sync config:", error)
-    return { ...PADRAO, password: "" }
+    return { ...PADRAO, serviceKey: "" }
   }
 }
 
-function salvar(config) {
-  const { password, passwordEnc, passwordPlain, ...resto } = config
-  const conteudo = { ...PADRAO, ...resto, ...criptografar(password) }
+function salvar({ enabled, url, intervalSec, serviceKey }) {
+  const conteudo = { enabled, url, intervalSec, ...criptografar(serviceKey) }
   fs.writeFileSync(caminhoDoArquivo(), JSON.stringify(conteudo, null, 2), "utf8")
 }
 

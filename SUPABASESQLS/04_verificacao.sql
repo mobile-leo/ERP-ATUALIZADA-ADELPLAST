@@ -1,9 +1,6 @@
 -- =====================================================================
 -- ADELPLAST ERP - Espelho na nuvem (Supabase)
 -- 04_verificacao.sql  (somente leitura - pode rodar quando quiser)
---
--- No SQL Editor voce roda como administrador, entao ve os dados de
--- todos os usuarios (o RLS so vale para o app).
 -- =====================================================================
 
 -- 1) Quantos registros ja chegaram em cada tabela
@@ -15,7 +12,7 @@ union all select 'vendas_itens', count(*) from public.vendas_itens
 order by tabela;
 
 -- 2) Ultima sincronizacao registrada pelo app
-select user_id, db_uuid, versao_app, resumo, ultima_sincronizacao
+select id, db_uuid, versao_app, resumo, ultima_sincronizacao
 from public.sync_meta;
 
 -- 3) Confirma que o RLS esta ligado em todas as tabelas (rowsecurity = true)
@@ -24,14 +21,3 @@ from pg_tables
 where schemaname = 'public'
   and tablename in ('sync_meta', 'clientes', 'produtos', 'funcionarios', 'vendas', 'vendas_itens')
 order by tablename;
-
--- 4) Politicas de acesso criadas
-select tablename, policyname, roles, cmd
-from pg_policies
-where schemaname = 'public'
-order by tablename;
-
--- 5) Usuario(s) cadastrados no Authentication
-select id, email, created_at, last_sign_in_at
-from auth.users
-order by created_at;

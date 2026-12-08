@@ -28,36 +28,24 @@ function normalizarUrl(url) {
   return `${analisada.protocol}//${analisada.host}`
 }
 
-function lerSubDoJwt(token) {
-  try {
-    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"))
-    return payload.sub || null
-  } catch {
-    return null
-  }
-}
-
-// Cliente mínimo para Auth (e-mail/senha) e PostgREST do Supabase, usando apenas fetch.
+// Cliente mínimo para o PostgREST do Supabase usando a chave service_role (que ignora o RLS).
 class SupabaseClient {
-  constructor({ url, anonKey, email, password }) {
+  constructor({ url, serviceKey }) {
     this.url = normalizarUrl(url)
-    this.anonKey = String(anonKey || "").trim()
-    this.email = String(email || "").trim()
-    this.password = password || ""
-    this.sessao = null
-    this.promessaSessao = null
+    this.chave = String(serviceKey || "").trim()
 
-    if (!this.anonKey) throw new SyncError("config", "Informe a chave anon (pública) do projeto.")
-    if (!this.email || !this.password) throw new SyncError("config", "Informe o e-mail e a senha do usuário da nuvem.")
+    if (!this.chave) throw new SyncError("config", "Informe a chave service_role do projeto.")
   }
 
-  async http(metodo, caminho, { body, headers = {}, auth = true, jaRenovou = false } = {}) {
-    const cabecalhos = { apikey: this.anonKey, ...headers }
+  cabecalhos() {
+    const cabecalhos = { apikey: this.chave }
+    // Chaves antigas são JWT e vão também no Authorization; as novas (sb_secret_...) só no apikey
+    if (this.chave.startsWith("eyJ")) cabecalhos.Authorization = `Bearer ${this.chave}`
+    return cabecalhos
+  }
 
-    if (auth) {
-      await this.garantirSessao()
-      cabecalhos.Authorization = `Bearer ${this.sessao.accessToken}`
-    }
+  async http(metodo, caminho, { body, headers = {} } = {}) {
+    const cabecalhos = { ...this.cabecalhos(), ...headers }
     if (body !== undefined) cabecalhos["Content-Type"] = "application/json"
 
     const controle = new AbortController()
@@ -79,11 +67,6 @@ class SupabaseClient {
       clearTimeout(cronometro)
     }
 
-    if (resposta.status === 401 && auth && !jaRenovou) {
-      this.sessao = null
-      return this.http(metodo, caminho, { body, headers, auth, jaRenovou: true })
-    }
-
     const texto = await resposta.text()
     let dados = null
     if (texto) {
@@ -92,6 +75,14 @@ class SupabaseClient {
       } catch {
         dados = texto
       }
+    }
+
+    if (resposta.status === 401 || resposta.status === 403) {
+      throw new SyncError(
+        "auth",
+        "A chave foi recusada pelo Supabase. Confira se copiou a chave service_role (secret) do projeto correto.",
+        { status: resposta.status },
+      )
     }
 
     if (!resposta.ok) {
@@ -107,65 +98,9 @@ class SupabaseClient {
     return { status: resposta.status, dados, cabecalhos: resposta.headers }
   }
 
-  async obterSessao(tipoDeConcessao, corpo) {
-    let resposta
-    try {
-      resposta = await this.http("POST", `/auth/v1/token?grant_type=${tipoDeConcessao}`, { body: corpo, auth: false })
-    } catch (error) {
-      if (error.tipo === "http" && [400, 401, 422].includes(error.status)) {
-        throw new SyncError(
-          "auth",
-          tipoDeConcessao === "password"
-            ? "E-mail ou senha incorretos (ou chave anon inválida)."
-            : "Sessão expirada.",
-          { status: error.status },
-        )
-      }
-      throw error
-    }
-
-    const d = resposta.dados
-    this.sessao = {
-      accessToken: d.access_token,
-      refreshToken: d.refresh_token,
-      expiraEm: Date.now() + (d.expires_in || 3600) * 1000,
-      userId: (d.user && d.user.id) || lerSubDoJwt(d.access_token),
-    }
-  }
-
-  async renovarOuEntrar() {
-    if (this.sessao && this.sessao.refreshToken) {
-      try {
-        await this.obterSessao("refresh_token", { refresh_token: this.sessao.refreshToken })
-        return
-      } catch (error) {
-        if (error.tipo === "network") throw error
-      }
-    }
-    await this.obterSessao("password", { email: this.email, password: this.password })
-  }
-
-  async garantirSessao() {
-    if (this.sessao && this.sessao.expiraEm - 60000 > Date.now()) return
-
-    if (!this.promessaSessao) {
-      this.promessaSessao = this.renovarOuEntrar().finally(() => {
-        this.promessaSessao = null
-      })
-    }
-    await this.promessaSessao
-  }
-
-  async obterUserId() {
-    await this.garantirSessao()
-    if (!this.sessao.userId) throw new SyncError("auth", "Não foi possível identificar o usuário logado.")
-    return this.sessao.userId
-  }
-
-  // Lê o total de linhas do usuário em uma tabela
+  // Total de linhas de uma tabela
   async contar(tabela) {
-    const userId = await this.obterUserId()
-    const r = await this.http("GET", `/rest/v1/${tabela}?select=id&user_id=eq.${userId}&limit=1`, {
+    const r = await this.http("GET", `/rest/v1/${tabela}?select=id&limit=1`, {
       headers: { Prefer: "count=exact" },
     })
     const intervalo = r.cabecalhos.get("content-range") || ""
@@ -174,13 +109,12 @@ class SupabaseClient {
   }
 
   async buscarTudo(tabela) {
-    const userId = await this.obterUserId()
     const linhas = []
 
     for (let deslocamento = 0; ; deslocamento += TAMANHO_PAGINA) {
       const r = await this.http(
         "GET",
-        `/rest/v1/${tabela}?select=*&user_id=eq.${userId}&order=id.asc&limit=${TAMANHO_PAGINA}&offset=${deslocamento}`,
+        `/rest/v1/${tabela}?select=*&order=id.asc&limit=${TAMANHO_PAGINA}&offset=${deslocamento}`,
       )
       const pagina = Array.isArray(r.dados) ? r.dados : []
       linhas.push(...pagina)
@@ -192,7 +126,7 @@ class SupabaseClient {
 
   async upsert(tabela, linhas) {
     if (linhas.length === 0) return
-    await this.http("POST", `/rest/v1/${tabela}?on_conflict=user_id,id`, {
+    await this.http("POST", `/rest/v1/${tabela}?on_conflict=id`, {
       body: linhas,
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     })
@@ -200,27 +134,23 @@ class SupabaseClient {
 
   async excluirPorIds(tabela, ids) {
     if (ids.length === 0) return
-    const userId = await this.obterUserId()
-    await this.http("DELETE", `/rest/v1/${tabela}?user_id=eq.${userId}&id=in.(${ids.join(",")})`, {
+    await this.http("DELETE", `/rest/v1/${tabela}?id=in.(${ids.join(",")})`, {
       headers: { Prefer: "return=minimal" },
     })
   }
 
   async excluirTudo(tabela) {
-    const userId = await this.obterUserId()
-    await this.http("DELETE", `/rest/v1/${tabela}?user_id=eq.${userId}`, { headers: { Prefer: "return=minimal" } })
+    await this.http("DELETE", `/rest/v1/${tabela}?id=not.is.null`, { headers: { Prefer: "return=minimal" } })
   }
 
   async obterMeta() {
-    const userId = await this.obterUserId()
-    const r = await this.http("GET", `/rest/v1/sync_meta?select=*&user_id=eq.${userId}`)
+    const r = await this.http("GET", "/rest/v1/sync_meta?select=*&id=eq.1")
     return Array.isArray(r.dados) && r.dados.length > 0 ? r.dados[0] : null
   }
 
   async gravarMeta(meta) {
-    const userId = await this.obterUserId()
-    await this.http("POST", "/rest/v1/sync_meta?on_conflict=user_id", {
-      body: [{ ...meta, user_id: userId }],
+    await this.http("POST", "/rest/v1/sync_meta?on_conflict=id", {
+      body: [{ ...meta, id: 1 }],
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
     })
   }

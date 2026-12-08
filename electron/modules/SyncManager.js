@@ -92,7 +92,7 @@ class SyncManager {
   }
 
   configurado() {
-    return Boolean(this.config.url && this.config.anonKey && this.config.email && this.config.password)
+    return Boolean(this.config.url && this.config.serviceKey)
   }
 
   ativo() {
@@ -151,9 +151,7 @@ class SyncManager {
   construirCliente() {
     this.client = new SupabaseClient({
       url: this.config.url,
-      anonKey: this.config.anonKey,
-      email: this.config.email,
-      password: this.config.password,
+      serviceKey: this.config.serviceKey,
     })
   }
 
@@ -409,7 +407,6 @@ class SyncManager {
   }
 
   async processarFila(fila) {
-    const userId = await this.client.obterUserId()
     let enviados = 0
 
     for (const tabela of TABELAS_SINCRONIZADAS) {
@@ -436,7 +433,7 @@ class SyncManager {
       }
 
       for (const bloco of dividir(paraEnviar, LINHAS_POR_REQUISICAO)) {
-        enviados += await this.enviarBloco(tabela, bloco, userId)
+        enviados += await this.enviarBloco(tabela, bloco)
       }
 
       for (const bloco of dividir(paraExcluir, LINHAS_POR_REQUISICAO)) {
@@ -452,8 +449,8 @@ class SyncManager {
     return enviados
   }
 
-  async enviarBloco(tabela, bloco, userId) {
-    const payload = bloco.map(({ linha }) => linhaParaNuvem(tabela, linha, userId))
+  async enviarBloco(tabela, bloco) {
+    const payload = bloco.map(({ linha }) => linhaParaNuvem(tabela, linha))
 
     try {
       await this.client.upsert(tabela, payload)
@@ -466,7 +463,7 @@ class SyncManager {
       let enviados = 0
       for (const { item, linha } of bloco) {
         try {
-          await this.client.upsert(tabela, [linhaParaNuvem(tabela, linha, userId)])
+          await this.client.upsert(tabela, [linhaParaNuvem(tabela, linha)])
           await this.concluir([item])
           enviados++
         } catch (erroDaLinha) {
@@ -696,39 +693,32 @@ class SyncManager {
     return {
       enabled: this.config.enabled,
       url: this.config.url,
-      anonKey: this.config.anonKey,
-      email: this.config.email,
       intervalSec: this.config.intervalSec,
-      hasPassword: Boolean(this.config.password),
+      hasKey: Boolean(this.config.serviceKey),
     }
   }
 
   validarConfig(nova) {
     const url = normalizarUrl(nova.url)
-    const anonKey = String(nova.anonKey || "").trim()
-    const email = String(nova.email || "").trim()
-    const senha = nova.password ? String(nova.password) : this.config.password
+    const serviceKey = nova.serviceKey ? String(nova.serviceKey).trim() : this.config.serviceKey
     const intervalo = Math.min(INTERVALO_MAXIMO_SEG, Math.max(INTERVALO_MINIMO_SEG, Number(nova.intervalSec) || 60))
 
-    if (!anonKey) throw new SyncError("config", "Informe a chave anon (pública) do projeto.")
-    if (!email) throw new SyncError("config", "Informe o e-mail do usuário da nuvem.")
-    if (!senha) throw new SyncError("config", "Informe a senha do usuário da nuvem.")
+    if (!serviceKey) throw new SyncError("config", "Informe a chave service_role do projeto.")
 
-    return { enabled: Boolean(nova.enabled), url, anonKey, email, password: senha, intervalSec: intervalo }
+    return { enabled: Boolean(nova.enabled), url, serviceKey, intervalSec: intervalo }
   }
 
   async testarConexao(nova) {
     try {
       const config = this.validarConfig(nova)
       const cliente = new SupabaseClient(config)
-      await cliente.obterUserId()
       await cliente.obterMeta()
       return { ok: true, mensagem: "Conexão estabelecida e tabelas encontradas." }
     } catch (error) {
       if (ehErroDeEstrutura(error)) {
         return {
           ok: false,
-          mensagem: "Login OK, mas as tabelas não existem. Execute SUPABASESQLS/00_INSTALAR_TUDO.sql no Supabase.",
+          mensagem: "Chave aceita, mas as tabelas não existem. Execute SUPABASESQLS/00_INSTALAR_TUDO.sql no Supabase.",
         }
       }
       return { ok: false, mensagem: error.message }
