@@ -39,6 +39,16 @@ export class OSPrintGenerator {
       return formas[forma] || forma
     }
 
+    // Soma das quantidades por unidade de medida (ex.: "120 KG" ou "120 KG + 10 UN")
+    const totaisPorUnidade = new Map<string, number>()
+    for (const item of venda.items) {
+      const unidade = String(item.produto.unidadeMedida || "UN").toUpperCase()
+      totaisPorUnidade.set(unidade, (totaisPorUnidade.get(unidade) || 0) + Number(item.quantidade || 0))
+    }
+    const totalUnidades = Array.from(totaisPorUnidade.entries())
+      .map(([unidade, qtd]) => `${Number.isInteger(qtd) ? qtd : qtd.toFixed(2).replace(".", ",")} ${unidade}`)
+      .join(" + ")
+
     // Função para gerar uma via da OS
     const generateVia = (isCliente = false) => `
     <div class="os-via">
@@ -127,6 +137,7 @@ export class OSPrintGenerator {
           <div class="total-item">Total Produto: <span>R$ ${venda.subtotal.toFixed(2).replace(".", ",")}</span></div>
           <div class="total-item">Desconto: <span>R$ ${(venda.desconto || 0).toFixed(2).replace(".", ",")}</span></div>
           <div class="total-item">Frete: <span>R$ ${(venda.frete || 0).toFixed(2).replace(".", ",")}</span></div>
+          <div class="total-item">Total Unidades: <span>${totalUnidades}</span></div>
           <div class="total-final">TOTAL GERAL: <span>R$ ${venda.total.toFixed(2).replace(".", ",")}</span></div>
         </div>
       </div>

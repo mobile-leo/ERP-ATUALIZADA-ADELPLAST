@@ -63,6 +63,16 @@ class OSManager {
       return formas[forma] || forma
     }
 
+    // Soma das quantidades por unidade de medida (ex.: "120 KG" ou "120 KG + 10 UN")
+    const totaisPorUnidade = new Map()
+    for (const item of vendaData.items) {
+      const unidade = String(item.produto.unidadeMedida || "UN").toUpperCase()
+      totaisPorUnidade.set(unidade, (totaisPorUnidade.get(unidade) || 0) + Number(item.quantidade || 0))
+    }
+    const totalUnidades = [...totaisPorUnidade.entries()]
+      .map(([unidade, qtd]) => `${Number.isInteger(qtd) ? qtd : qtd.toFixed(2).replace(".", ",")} ${unidade}`)
+      .join(" + ")
+
     // Função para gerar uma via da OS
     const generateVia = (isCliente = false) => `
     <div class="os-via">
@@ -151,6 +161,7 @@ class OSManager {
           <div class="total-item">Total Produto: <span>R$ ${vendaData.subtotal.toFixed(2).replace(".", ",")}</span></div>
           <div class="total-item">Desconto: <span>R$ ${(vendaData.desconto || 0).toFixed(2).replace(".", ",")}</span></div>
           <div class="total-item">Frete: <span>R$ ${(vendaData.frete || 0).toFixed(2).replace(".", ",")}</span></div>
+          <div class="total-item">Total Unidades: <span>${totalUnidades}</span></div>
           <div class="total-final">TOTAL GERAL: <span>R$ ${vendaData.total.toFixed(2).replace(".", ",")}</span></div>
         </div>
       </div>
