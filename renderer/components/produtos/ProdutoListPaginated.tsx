@@ -1,6 +1,7 @@
 "use client"
 import { useState, useEffect } from "react"
 import type { Produto } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 
 interface PaginationInfo {
   page: number
@@ -481,7 +482,7 @@ export function ProdutoListPaginated({ onEdit, onDelete, onConfirm, refreshTrigg
                       </span>
                       <div className="stock-info">
                         <span className="info-text">
-                          {produto.estoque} {produto.unidadeMedida || "UN"}
+                          {formatarQuantidade(produto.estoque)} {produto.unidadeMedida || "UN"}
                         </span>
                         <span className="stock-status" style={{ backgroundColor: stockStatus.color }}>
                           {stockStatus.label}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import type React from "react"
 import { createPortal } from "react-dom"
 import type { Cliente, Produto } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 import { OSPrintGenerator } from "./OSPrintGenerator"
 import "./VendaSuccessModal.css"
 
@@ -409,7 +410,7 @@ export function VendaSuccessModal({ isOpen, venda, onClose, onGeneratePDF }: Ven
                       <div>
                         <div className="venda-success-product-name">{item.produto.nome}</div>
                         <div className="venda-success-product-details">
-                          {item.quantidade}x {formatCurrency(item.preco)}
+                          {formatarQuantidade(item.quantidade)}x {formatCurrency(item.preco)}
                           {item.produto.unidadeMedida && ` (${item.produto.unidadeMedida})`}
                         </div>
                       </div>

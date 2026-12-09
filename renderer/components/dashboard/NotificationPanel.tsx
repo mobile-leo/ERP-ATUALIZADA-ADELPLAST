@@ -1,4 +1,5 @@
 import type { Produto } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 
 interface NotificationPanelProps {
   produtosBaixoEstoque: Produto[]
@@ -10,7 +11,7 @@ export function NotificationPanel({ produtosBaixoEstoque }: NotificationPanelPro
       id: `stock-${produto.id}`,
       type: "warning" as const,
       title: "Estoque Baixo",
-      message: `${produto.nome} - ${produto.estoque} unidades restantes`,
+      message: `${produto.nome} - ${formatarQuantidade(produto.estoque)} unidades restantes`,
       time: "Agora",
     })),
     {

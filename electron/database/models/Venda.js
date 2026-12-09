@@ -1,5 +1,10 @@
 const database = require("../database")
 
+// Quantidades aceitam até 3 casas decimais (ex.: 1,5 KG); valores em reais, 2 casas
+const arredondarQuantidade = (valor) => Math.round(Number(valor) * 1000) / 1000
+const arredondarValor = (valor) => Math.round(Number(valor) * 100) / 100
+const TOLERANCIA_ESTOQUE = 0.0005
+
 class Venda {
   // Buscar todas as vendas com dados relacionados
   static async findAll() {
@@ -223,6 +228,11 @@ class Venda {
         throw new Error(validation.errors.join(", "))
       }
 
+      // Normalizar quantidades (até 3 casas decimais)
+      for (const item of items) {
+        item.quantidade = arredondarQuantidade(item.quantidade)
+      }
+
       // Verificar se cliente existe
       const cliente = await database.get("SELECT id, nome FROM clientes WHERE id = ? AND ativo = 1", [clienteId])
       if (!cliente) {
@@ -238,7 +248,7 @@ class Venda {
           throw new Error(`Produto ID ${item.produtoId} não encontrado`)
         }
 
-        if (produto.estoque < item.quantidade) {
+        if (produto.estoque + TOLERANCIA_ESTOQUE < item.quantidade) {
           throw new Error(`Estoque insuficiente para ${produto.nome}. Disponível: ${produto.estoque}`)
         }
       }
@@ -268,11 +278,11 @@ class Venda {
           await database.run(
             `INSERT INTO vendas_itens (venda_id, produto_id, quantidade, preco_unitario, subtotal) 
              VALUES (?, ?, ?, ?, ?)`,
-            [vendaId, item.produtoId, item.quantidade, item.preco, item.quantidade * item.preco],
+            [vendaId, item.produtoId, item.quantidade, item.preco, arredondarValor(item.quantidade * item.preco)],
           )
 
           // Atualizar estoque
-          await database.run("UPDATE produtos SET estoque = estoque - ? WHERE id = ?", [
+          await database.run("UPDATE produtos SET estoque = MAX(0, ROUND(estoque - ?, 3)) WHERE id = ?", [
             item.quantidade,
             item.produtoId,
           ])
@@ -302,7 +312,10 @@ class Venda {
 
       const items = Array.isArray(vendaData.items) ? vendaData.items : []
       const frete = Math.max(0, Number(vendaData.frete) || 0)
-      const subtotal = items.reduce((acc, item) => acc + (Number(item.quantidade) || 0) * (Number(item.preco) || 0), 0)
+      const subtotal = items.reduce(
+        (acc, item) => acc + arredondarValor((Number(item.quantidade) || 0) * (Number(item.preco) || 0)),
+        0,
+      )
       const desconto = Math.min(Math.max(0, Number(vendaData.desconto) || 0), subtotal)
       const total = Math.round((subtotal - desconto + frete) * 100) / 100
 
@@ -323,11 +336,11 @@ class Venda {
         const produtoId = Number(item.produtoId)
         const existente = novosPorProduto.get(produtoId)
         if (existente) {
-          existente.quantidade += Number(item.quantidade)
+          existente.quantidade = arredondarQuantidade(existente.quantidade + Number(item.quantidade))
         } else {
           novosPorProduto.set(produtoId, {
             produtoId,
-            quantidade: Number(item.quantidade),
+            quantidade: arredondarQuantidade(item.quantidade),
             preco: Number(item.preco),
           })
         }
@@ -340,7 +353,10 @@ class Venda {
 
         const quantidadeAntiga = new Map()
         for (const item of itensAntigos) {
-          quantidadeAntiga.set(item.produto_id, (quantidadeAntiga.get(item.produto_id) || 0) + item.quantidade)
+          quantidadeAntiga.set(
+            item.produto_id,
+            arredondarQuantidade((quantidadeAntiga.get(item.produto_id) || 0) + item.quantidade),
+          )
         }
 
         const produtosEnvolvidos = new Set([...quantidadeAntiga.keys(), ...novosPorProduto.keys()])
@@ -349,7 +365,7 @@ class Venda {
         for (const produtoId of produtosEnvolvidos) {
           const antiga = quantidadeAntiga.get(produtoId) || 0
           const nova = novosPorProduto.get(produtoId)?.quantidade || 0
-          const diferenca = antiga - nova
+          const diferenca = arredondarQuantidade(antiga - nova)
           if (diferenca === 0) continue
 
           const produto = await database.get("SELECT id, nome, estoque, ativo FROM produtos WHERE id = ?", [produtoId])
@@ -360,12 +376,15 @@ class Venda {
             if (antiga === 0 && !produto.ativo) {
               throw new Error(`Produto ${produto.nome} está inativo`)
             }
-            if (produto.estoque < -diferenca) {
+            if (produto.estoque + TOLERANCIA_ESTOQUE < -diferenca) {
               throw new Error(`Estoque insuficiente para ${produto.nome}. Disponível: ${produto.estoque + antiga}`)
             }
           }
 
-          await database.run("UPDATE produtos SET estoque = estoque + ? WHERE id = ?", [diferenca, produtoId])
+          await database.run("UPDATE produtos SET estoque = MAX(0, ROUND(estoque + ?, 3)) WHERE id = ?", [
+            diferenca,
+            produtoId,
+          ])
         }
 
         await database.run("DELETE FROM vendas_itens WHERE venda_id = ?", [id])
@@ -374,7 +393,7 @@ class Venda {
           await database.run(
             `INSERT INTO vendas_itens (venda_id, produto_id, quantidade, preco_unitario, subtotal)
              VALUES (?, ?, ?, ?, ?)`,
-            [id, item.produtoId, item.quantidade, item.preco, item.quantidade * item.preco],
+            [id, item.produtoId, item.quantidade, item.preco, arredondarValor(item.quantidade * item.preco)],
           )
         }
 
@@ -421,7 +440,7 @@ class Venda {
       await database.transaction(async () => {
         // Reverter estoque
         for (const item of itens) {
-          await database.run("UPDATE produtos SET estoque = estoque + ? WHERE id = ?", [
+          await database.run("UPDATE produtos SET estoque = ROUND(estoque + ?, 3) WHERE id = ?", [
             item.quantidade,
             item.produto_id,
           ])
@@ -462,7 +481,7 @@ class Venda {
           errors.push(`Item ${i + 1}: Produto é obrigatório`)
         }
 
-        if (!item.quantidade || item.quantidade <= 0) {
+        if (!Number.isFinite(Number(item.quantidade)) || arredondarQuantidade(item.quantidade) <= 0) {
           errors.push(`Item ${i + 1}: Quantidade deve ser maior que zero`)
         }
 

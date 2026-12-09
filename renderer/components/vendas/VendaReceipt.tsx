@@ -1,5 +1,6 @@
 "use client"
 import type { Cliente, Produto } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 import "./VendaReceipt.css"
 
 interface VendaReceiptProps {
@@ -65,7 +66,7 @@ export function VendaReceipt({ venda }: VendaReceiptProps) {
             {venda.items.map((item, index) => (
               <tr key={index}>
                 <td>{item.produto.nome}</td>
-                <td>{item.quantidade}</td>
+                <td>{formatarQuantidade(item.quantidade)}</td>
                 <td>{formatCurrency(item.preco)}</td>
                 <td>{formatCurrency(item.subtotal)}</td>
               </tr>

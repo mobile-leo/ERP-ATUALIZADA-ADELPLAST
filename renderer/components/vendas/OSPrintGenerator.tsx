@@ -1,6 +1,7 @@
 "use client"
 
 import type { Cliente, Produto } from "../common/types"
+import { formatarQuantidade as formatarQtd } from "../common/quantidade"
 
 interface OSPrintGeneratorProps {
   venda: {
@@ -46,7 +47,7 @@ export class OSPrintGenerator {
       totaisPorUnidade.set(unidade, (totaisPorUnidade.get(unidade) || 0) + Number(item.quantidade || 0))
     }
     const totalUnidades = Array.from(totaisPorUnidade.entries())
-      .map(([unidade, qtd]) => `${Number.isInteger(qtd) ? qtd : qtd.toFixed(2).replace(".", ",")} ${unidade}`)
+      .map(([unidade, qtd]) => `${formatarQtd(qtd)} ${unidade}`)
       .join(" + ")
 
     // Função para gerar uma via da OS
@@ -121,7 +122,7 @@ export class OSPrintGenerator {
                 </div>
               </td>
               <td class="unidade">${item.produto.unidadeMedida || "UN"}</td>
-              <td class="quantidade">${item.quantidade.toFixed(0)}</td>
+              <td class="quantidade">${formatarQtd(item.quantidade)}</td>
               <td class="preco">R$ ${item.preco.toFixed(2).replace(".", ",")}</td>
               <td class="total">R$ ${item.subtotal.toFixed(2).replace(".", ",")}</td>
             </tr>

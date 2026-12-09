@@ -1,6 +1,7 @@
 "use client"
 import { useState, useEffect } from "react"
 import type { Cliente, Produto, Venda } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 
 interface PaginationInfo {
   page: number
@@ -324,7 +325,7 @@ export function VendaListPaginated({
               },
               quantidade: item.quantidade || 1,
               preco: item.precoUnitario || 0,
-              subtotal: (item.quantidade || 1) * (item.precoUnitario || 0),
+              subtotal: Math.round((item.quantidade || 1) * (item.precoUnitario || 0) * 100) / 100,
             }
           }) || [],
         subtotal: (venda.total || 0) - (venda.frete || 0) + (venda.desconto || 0),
@@ -687,7 +688,7 @@ export function VendaListPaginated({
                           <div key={index} className="product-item">
                             <span className="product-name">{highlightSearchTerm(item.produtoNome, debouncedSearchTerm)}</span>
                             <span className="product-details">
-                              {item.quantidade}x {formatCurrency(item.precoUnitario)} = {formatCurrency(item.subtotal)}
+                              {formatarQuantidade(item.quantidade)}x {formatCurrency(item.precoUnitario)} = {formatCurrency(item.subtotal)}
                             </span>
                           </div>
                         ))}

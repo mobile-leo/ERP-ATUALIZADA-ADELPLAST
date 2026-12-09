@@ -1,6 +1,7 @@
 "use client"
 import { useState } from "react"
 import type { Produto } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 
 interface ProdutoListProps {
   produtos: Produto[]
@@ -155,7 +156,7 @@ export function ProdutoList({ produtos, onEdit, onDelete, onConfirm }: ProdutoLi
         produto.tamanho?.toLowerCase() || "",
         produto.espessura?.toLowerCase() || "",
         produto.preco.toString(),
-        produto.estoque.toString(),
+        formatarQuantidade(produto.estoque),
       ]
 
       return searchableFields.some((field) => field.includes(term))
@@ -363,7 +364,7 @@ export function ProdutoList({ produtos, onEdit, onDelete, onConfirm }: ProdutoLi
                   </span>
                   <div className="stock-info">
                     <span className="info-text">
-                      {produto.estoque} {produto.unidadeMedida || "UN"}
+                      {formatarQuantidade(produto.estoque)} {produto.unidadeMedida || "UN"}
                     </span>
                     <span className="stock-status" style={{ backgroundColor: stockStatus.color }}>
                       {stockStatus.label}

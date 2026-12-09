@@ -63,6 +63,14 @@ class OSManager {
       return formas[forma] || forma
     }
 
+    // Quantidades com até 3 casas decimais e vírgula (ex.: 1,5)
+    const formatarQtd = (valor) =>
+      (Math.round(Number(valor) * 1000) / 1000).toLocaleString("pt-BR", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 3,
+        useGrouping: false,
+      })
+
     // Soma das quantidades por unidade de medida (ex.: "120 KG" ou "120 KG + 10 UN")
     const totaisPorUnidade = new Map()
     for (const item of vendaData.items) {
@@ -70,7 +78,7 @@ class OSManager {
       totaisPorUnidade.set(unidade, (totaisPorUnidade.get(unidade) || 0) + Number(item.quantidade || 0))
     }
     const totalUnidades = [...totaisPorUnidade.entries()]
-      .map(([unidade, qtd]) => `${Number.isInteger(qtd) ? qtd : qtd.toFixed(2).replace(".", ",")} ${unidade}`)
+      .map(([unidade, qtd]) => `${formatarQtd(qtd)} ${unidade}`)
       .join(" + ")
 
     // Função para gerar uma via da OS
@@ -145,7 +153,7 @@ class OSManager {
                 </div>
               </td>
               <td class="unidade">${item.produto.unidadeMedida || "UN"}</td>
-              <td class="quantidade">${item.quantidade.toFixed(0)}</td>
+              <td class="quantidade">${formatarQtd(item.quantidade)}</td>
               <td class="preco">R$ ${item.preco.toFixed(2).replace(".", ",")}</td>
               <td class="total">R$ ${item.subtotal.toFixed(2).replace(".", ",")}</td>
             </tr>

@@ -2,6 +2,7 @@
 import type React from "react"
 import { useState, useEffect, useRef } from "react"
 import type { Produto } from "../common/types"
+import { formatarQuantidadeEditavel, lerQuantidade } from "../common/quantidade"
 
 interface ProdutoFormProps {
   onSubmit: (produto: Omit<Produto, "id"> & { customId?: string }) => void
@@ -246,7 +247,7 @@ export function ProdutoForm({ onSubmit, onCancel, editingProduto, disabled = fal
         customId: editingProduto.customId || "",
         nome: editingProduto.nome,
         preco: formatCurrency(editingProduto.preco),
-        estoque: editingProduto.estoque.toString(),
+        estoque: formatarQuantidadeEditavel(editingProduto.estoque),
         unidadeMedida: editingProduto.unidadeMedida || "KG",
         cor: editingProduto.cor || "",
         tamanho: editingProduto.tamanho || "",
@@ -294,7 +295,7 @@ export function ProdutoForm({ onSubmit, onCancel, editingProduto, disabled = fal
         formattedValue = formatPriceInput(value)
         break
       case "estoque":
-        formattedValue = value.replace(/\D/g, "")
+        formattedValue = value.replace(/[^\d.,]/g, "")
         break
       case "nome":
         formattedValue = value.replace(/[^a-zA-ZÀ-ÿ0-9\s]/g, "")
@@ -346,9 +347,9 @@ export function ProdutoForm({ onSubmit, onCancel, editingProduto, disabled = fal
     if (!form.estoque.trim()) {
       newErrors.estoque = "Estoque é obrigatório"
     } else {
-      const estoque = Number.parseInt(form.estoque)
-      if (isNaN(estoque) || estoque < 0) {
-        newErrors.estoque = "Estoque deve ser um número válido maior ou igual a zero"
+      const estoque = lerQuantidade(form.estoque)
+      if (estoque === null) {
+        newErrors.estoque = "Estoque deve ser um número válido maior ou igual a zero (até 3 casas decimais)"
       }
     }
 
@@ -379,7 +380,7 @@ export function ProdutoForm({ onSubmit, onCancel, editingProduto, disabled = fal
 
     try {
       const preco = parseCurrency(form.preco)
-      const estoque = Number.parseInt(form.estoque)
+      const estoque = lerQuantidade(form.estoque) ?? 0
       const customId = form.customId.trim() || Math.floor(Math.random() * 1000000).toString()
       const unidadeMedida = form.unidadeMedida.trim() || "KG"
       const cor = form.cor.trim() || undefined

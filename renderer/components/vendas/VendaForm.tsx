@@ -2,6 +2,14 @@
 import type React from "react"
 import { useState, useEffect, useRef, useMemo } from "react"
 import type { Cliente, Produto, Funcionario, Venda } from "../common/types"
+import {
+  arredondarQuantidade,
+  arredondarValor,
+  excedeEstoque,
+  formatarQuantidade,
+  formatarQuantidadeEditavel,
+  lerQuantidade,
+} from "../common/quantidade"
 import { VendaSuccessModal } from "./VendaSuccessModal"
 import { VendaReceipt } from "./VendaReceipt"
 import "./VendaFormClassic.css"
@@ -76,7 +84,7 @@ export function VendaForm({
         produto,
         quantidade: item.quantidade,
         precoUnitario: item.precoUnitario,
-        subtotal: item.quantidade * item.precoUnitario,
+        subtotal: arredondarValor(item.quantidade * item.precoUnitario),
       }
     }),
   )
@@ -152,7 +160,8 @@ export function VendaForm({
     return mapa
   }, [vendaEmEdicao])
 
-  const estoqueDisponivel = (produto: Produto) => produto.estoque + (quantidadeOriginal.get(produto.id) || 0)
+  const estoqueDisponivel = (produto: Produto) =>
+    arredondarQuantidade(produto.estoque + (quantidadeOriginal.get(produto.id) || 0))
 
   // Cliente selecionado
   const clienteSelecionado = useMemo(() => {
@@ -275,13 +284,17 @@ export function VendaForm({
       return
     }
 
-    const quantidade = Number.parseInt(quantidadeInput) || 1
+    const quantidade = lerQuantidade(quantidadeInput)
+    if (quantidade === null || quantidade <= 0) {
+      setErrors((prev) => ({ ...prev, produto: "Quantidade inválida. Exemplo: 1,5" }))
+      return
+    }
     const quantidadeAtual = items.find((item) => item.produtoId === produto.id)?.quantidade || 0
 
-    if (quantidadeAtual + quantidade > estoqueDisponivel(produto)) {
+    if (excedeEstoque(arredondarQuantidade(quantidadeAtual + quantidade), estoqueDisponivel(produto))) {
       setErrors((prev) => ({
         ...prev,
-        produto: `Estoque insuficiente. Disponível: ${estoqueDisponivel(produto) - quantidadeAtual}`,
+        produto: `Estoque insuficiente. Disponível: ${formatarQuantidade(estoqueDisponivel(produto) - quantidadeAtual)}`,
       }))
       return
     }
@@ -294,8 +307,8 @@ export function VendaForm({
           item.produtoId === produto.id
             ? {
                 ...item,
-                quantidade: item.quantidade + quantidade,
-                subtotal: (item.quantidade + quantidade) * item.precoUnitario,
+                quantidade: arredondarQuantidade(item.quantidade + quantidade),
+                subtotal: arredondarValor(arredondarQuantidade(item.quantidade + quantidade) * item.precoUnitario),
               }
             : item,
         ),
@@ -306,7 +319,7 @@ export function VendaForm({
         produto,
         quantidade,
         precoUnitario: produto.preco,
-        subtotal: quantidade * produto.preco,
+        subtotal: arredondarValor(quantidade * produto.preco),
       }
       setItems((prev) => [...prev, novoItem])
     }
@@ -327,22 +340,27 @@ export function VendaForm({
     setItems((prev) => prev.filter((item) => item.produtoId !== produtoId))
   }
 
-  // Alterar quantidade
-  const handleQuantidadeChange = (produtoId: number, novaQuantidade: string) => {
-    const quantidade = Number.parseInt(novaQuantidade) || 0
-    const produto = produtos.find((p) => p.id === produtoId)
+  // Texto que o usuário está digitando em cada quantidade (permite "0," e "1," no meio da digitação)
+  const [rascunhosQuantidade, setRascunhosQuantidade] = useState<Record<number, string>>({})
 
+  // Alterar quantidade
+  const handleQuantidadeChange = (produtoId: number, texto: string) => {
+    setRascunhosQuantidade((prev) => ({ ...prev, [produtoId]: texto }))
+
+    const produto = produtos.find((p) => p.id === produtoId)
     if (!produto) return
 
-    if (quantidade <= 0) {
-      handleRemoveItem(produtoId)
+    const quantidade = lerQuantidade(texto)
+
+    if (quantidade === null || quantidade <= 0) {
+      setErrors((prev) => ({ ...prev, [`item_${produtoId}`]: "Informe uma quantidade válida (ex.: 1,5)" }))
       return
     }
 
-    if (quantidade > estoqueDisponivel(produto)) {
+    if (excedeEstoque(quantidade, estoqueDisponivel(produto))) {
       setErrors((prev) => ({
         ...prev,
-        [`item_${produtoId}`]: `Máximo: ${estoqueDisponivel(produto)}`,
+        [`item_${produtoId}`]: `Máximo: ${formatarQuantidade(estoqueDisponivel(produto))}`,
       }))
       return
     }
@@ -353,12 +371,22 @@ export function VendaForm({
           ? {
               ...item,
               quantidade,
-              subtotal: quantidade * item.precoUnitario,
+              subtotal: arredondarValor(quantidade * item.precoUnitario),
             }
           : item,
       ),
     )
 
+    setErrors((prev) => ({ ...prev, [`item_${produtoId}`]: "" }))
+  }
+
+  // Ao sair do campo, volta para a última quantidade válida
+  const handleQuantidadeBlur = (produtoId: number) => {
+    setRascunhosQuantidade((prev) => {
+      const restante = { ...prev }
+      delete restante[produtoId]
+      return restante
+    })
     setErrors((prev) => ({ ...prev, [`item_${produtoId}`]: "" }))
   }
 
@@ -380,7 +408,7 @@ export function VendaForm({
           ? {
               ...item,
               precoUnitario: preco,
-              subtotal: item.quantidade * preco,
+              subtotal: arredondarValor(item.quantidade * preco),
             }
           : item,
       ),
@@ -885,8 +913,8 @@ export function VendaForm({
           <div className="form-group-inline">
             <label>Qtd:</label>
             <input
-              type="number"
-              min="1"
+              type="text"
+              inputMode="decimal"
               value={quantidadeInput}
               onChange={(e) => setQuantidadeInput(e.target.value)}
               className="input-qty"
@@ -939,11 +967,11 @@ export function VendaForm({
                 </div>
                 <div className="col-qty">
                   <input
-                    type="number"
-                    min="1"
-                    max={estoqueDisponivel(item.produto)}
-                    value={item.quantidade}
+                    type="text"
+                    inputMode="decimal"
+                    value={rascunhosQuantidade[item.produtoId] ?? formatarQuantidadeEditavel(item.quantidade)}
                     onChange={(e) => handleQuantidadeChange(item.produtoId, e.target.value)}
+                    onBlur={() => handleQuantidadeBlur(item.produtoId)}
                     className={`qty-input ${errors[`item_${item.produtoId}`] ? "error" : ""}`}
                     disabled={disabled || isSubmitting}
                   />
@@ -1147,7 +1175,7 @@ export function VendaForm({
                     <span className="modal-item-price">{formatCurrency(produto.preco)}</span>
                   </div>
                   <div className="modal-item-sub">
-                    Estoque: {produto.estoque} {produto.unidadeMedida || "UN"}
+                    Estoque: {formatarQuantidade(produto.estoque)} {produto.unidadeMedida || "UN"}
                     {produto.cor && ` • ${produto.cor}`}
                     {produto.tamanho && ` • ${produto.tamanho}`}
                   </div>

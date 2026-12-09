@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import type { Cliente, Produto, Venda } from "../common/types"
+import { formatarQuantidade } from "../common/quantidade"
 import "./Relatorios.css"
 
 interface RelatoriosProps {
@@ -792,7 +793,7 @@ export function Relatorios({ clientes }: RelatoriosProps) {
                               <div className="item-info-modal">
                                 <div className="item-nome">{item.produtoNome}</div>
                                 <div className="item-detalhes">
-                                  {item.quantidade}x {formatCurrency(item.precoUnitario)}
+                                  {formatarQuantidade(item.quantidade)}x {formatCurrency(item.precoUnitario)}
                                 </div>
                               </div>
                               <div className="item-subtotal">{formatCurrency(item.subtotal)}</div>
