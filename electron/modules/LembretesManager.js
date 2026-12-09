@@ -5,23 +5,10 @@ const { app } = require("electron")
 const NOME_DO_ARQUIVO = "firebase-config.json"
 const TEMPO_LIMITE_MS = 15000
 
-// Valores de placeholder: enquanto apiKey/projectId forem estes, o Firebase é considerado não configurado.
-// Não edite estas duas constantes; edite a CONFIG abaixo.
-const PLACEHOLDER_API_KEY = "SUA_API_KEY_DO_FIREBASE"
-const PLACEHOLDER_PROJECT_ID = "seu-projeto-firebase"
+const CONFIG_EXEMPLO = require("./firebase.config")
 
-// Configuração de EXEMPLO. Troque pelos dados do seu projeto Firebase (Configurações do projeto > Geral)
-// ou crie o arquivo "firebase-config.json" na pasta de dados do aplicativo com os mesmos campos.
-const CONFIG_EXEMPLO = {
-  apiKey: PLACEHOLDER_API_KEY,
-  projectId: PLACEHOLDER_PROJECT_ID,
-  // Coleção onde ficam os lembretes (documentos com titulo, valor, dataPagamento, pago...)
-  colecao: "Contas",
-  // Opcional: mostrar só os lembretes de um usuário (campo userId). Deixe vazio para mostrar todos.
-  userId: "",
-  // Tempo entre atualizações automáticas do card, em segundos
-  intervaloSeg: 300,
-}
+const API_KEY_DE_EXEMPLO = "SUA_API_KEY_DO_FIREBASE"
+const PROJECT_ID_DE_EXEMPLO = "seu-projeto-firebase"
 
 class LembretesManager {
   // Locais onde o arquivo firebase-config.json é procurado (o primeiro que existir vale)
@@ -41,7 +28,7 @@ class LembretesManager {
 
   carregarConfig() {
     let personalizada = {}
-    let origem = "exemplo no código (LembretesManager.js)"
+    let origem = "firebase.config.js"
 
     for (const arquivo of this.caminhosDeConfig()) {
       try {
@@ -62,10 +49,25 @@ class LembretesManager {
     return config
   }
 
-  estaConfigurado(config) {
+  // Descreve o que falta na configuração (ou null quando está tudo certo)
+  problemaDeConfig(config) {
     const chave = String(config.apiKey || "").trim()
     const projeto = String(config.projectId || "").trim()
-    return Boolean(chave && projeto) && chave !== PLACEHOLDER_API_KEY && projeto !== PLACEHOLDER_PROJECT_ID
+
+    if (!chave || chave === API_KEY_DE_EXEMPLO) {
+      return "Firebase não configurado: cole a apiKey em electron/modules/firebase.config.js."
+    }
+    if (/^process\.env/i.test(chave)) {
+      return "A apiKey está como texto 'process.env...'. Cole a chave real do Firebase (começa com AIza)."
+    }
+    if (!projeto || projeto === PROJECT_ID_DE_EXEMPLO) {
+      return "Firebase não configurado: informe o projectId em electron/modules/firebase.config.js."
+    }
+    return null
+  }
+
+  estaConfigurado(config) {
+    return this.problemaDeConfig(config) === null
   }
 
   obterConfig() {
@@ -157,7 +159,7 @@ class LembretesManager {
         ok: true,
         configurado: false,
         pedidos: [],
-        mensagem: "Firebase não configurado (apiKey e projectId ainda são os do exemplo).",
+        mensagem: this.problemaDeConfig(config),
       }
     }
 
@@ -195,8 +197,25 @@ class LembretesManager {
       },
     })
 
-    const pedidos = (Array.isArray(resposta) ? resposta : [])
-      .filter((linha) => linha.document)
+    const documentosDeHoje = (Array.isArray(resposta) ? resposta : []).filter((linha) => linha.document)
+
+    // Sem nada hoje: confirma que a coleção existe (o nome diferencia maiúsculas de minúsculas)
+    if (documentosDeHoje.length === 0) {
+      const amostra = await this.http(config, "POST", ":runQuery", {
+        structuredQuery: { from: [{ collectionId: config.colecao }], limit: 1 },
+      })
+      const existe = (Array.isArray(amostra) ? amostra : []).some((linha) => linha.document)
+      if (!existe) {
+        return {
+          ok: false,
+          configurado: true,
+          pedidos: [],
+          mensagem: `A coleção "${config.colecao}" está vazia ou não existe. O nome diferencia maiúsculas e minúsculas (ex.: Contas).`,
+        }
+      }
+    }
+
+    const pedidos = documentosDeHoje
       .map((linha) => this.converterDocumento(linha.document))
       .filter((pedido) => !pedido.pago && (!config.userId || pedido.userId === config.userId))
 
