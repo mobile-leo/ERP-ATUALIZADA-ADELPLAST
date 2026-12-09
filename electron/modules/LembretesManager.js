@@ -5,11 +5,16 @@ const { app } = require("electron")
 const NOME_DO_ARQUIVO = "firebase-config.json"
 const TEMPO_LIMITE_MS = 15000
 
+// Valores de placeholder: enquanto apiKey/projectId forem estes, o Firebase é considerado não configurado.
+// Não edite estas duas constantes; edite a CONFIG abaixo.
+const PLACEHOLDER_API_KEY = "SUA_API_KEY_DO_FIREBASE"
+const PLACEHOLDER_PROJECT_ID = "seu-projeto-firebase"
+
 // Configuração de EXEMPLO. Troque pelos dados do seu projeto Firebase (Configurações do projeto > Geral)
 // ou crie o arquivo "firebase-config.json" na pasta de dados do aplicativo com os mesmos campos.
 const CONFIG_EXEMPLO = {
-  apiKey: "SUA_API_KEY_DO_FIREBASE",
-  projectId: "seu-projeto-firebase",
+  apiKey: PLACEHOLDER_API_KEY,
+  projectId: PLACEHOLDER_PROJECT_ID,
   // Coleção onde ficam os lembretes (documentos com titulo, valor, dataPagamento, pago...)
   colecao: "Contas",
   // Opcional: mostrar só os lembretes de um usuário (campo userId). Deixe vazio para mostrar todos.
@@ -60,7 +65,7 @@ class LembretesManager {
   estaConfigurado(config) {
     const chave = String(config.apiKey || "").trim()
     const projeto = String(config.projectId || "").trim()
-    return Boolean(chave && projeto) && chave !== CONFIG_EXEMPLO.apiKey && projeto !== CONFIG_EXEMPLO.projectId
+    return Boolean(chave && projeto) && chave !== PLACEHOLDER_API_KEY && projeto !== PLACEHOLDER_PROJECT_ID
   }
 
   obterConfig() {
