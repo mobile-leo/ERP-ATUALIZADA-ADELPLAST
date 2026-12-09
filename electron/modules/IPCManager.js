@@ -38,8 +38,35 @@ class IPCManager {
 
     // Handlers de sincronização com a nuvem
     this.setupSyncHandlers()
+    this.setupLembretesHandlers()
 
     console.log("✅ IPC handlers configured")
+  }
+
+  // Lembretes de pedidos (Firebase Firestore)
+  setupLembretesHandlers() {
+    const LembretesManager = require("./LembretesManager")
+    const lembretes = new LembretesManager()
+
+    ipcMain.handle("lembretes:getConfig", () => lembretes.obterConfig())
+
+    ipcMain.handle("lembretes:listarHoje", async () => {
+      try {
+        return await lembretes.listarDeHoje()
+      } catch (error) {
+        console.error("❌ Lembretes IPC error:", error.message)
+        return { ok: false, configurado: true, pedidos: [], mensagem: error.message }
+      }
+    })
+
+    ipcMain.handle("lembretes:marcarRealizados", async (event, ids) => {
+      try {
+        return await lembretes.marcarComoRealizados(ids)
+      } catch (error) {
+        console.error("❌ Lembretes IPC error:", error.message)
+        return { ok: false, mensagem: error.message }
+      }
+    })
   }
 
   // Handlers de sincronização com a nuvem (Supabase)

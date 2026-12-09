@@ -1,0 +1,147 @@
+.pedidos-hoje {
+  position: relative;
+  z-index: 1;
+  margin: 12px 16px 0;
+  padding: 10px;
+  border: 1px solid #fecaca;
+  border-left: 3px solid #dc2626;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
+}
+
+.pedidos-hoje-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pedidos-hoje-icone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.pedidos-hoje-titulo {
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.pedidos-hoje-subtitulo {
+  color: #dc2626;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.pedidos-hoje-resumo {
+  display: flex;
+  margin-bottom: 6px;
+  padding: 5px 0;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.pedidos-hoje-resumo > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.pedidos-hoje-resumo > div + div {
+  border-left: 1px solid #fee2e2;
+}
+
+.pedidos-hoje-resumo strong {
+  color: #b91c1c;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.pedidos-hoje-resumo span {
+  color: #dc2626;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pedidos-hoje-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.pedidos-hoje-lista li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #7f1d1d;
+  font-size: 11px;
+}
+
+.pedidos-hoje-nome {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pedidos-hoje-selo {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid #dc2626;
+  border-radius: 999px;
+  color: #b91c1c;
+  font-size: 8px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.pedidos-hoje-lista .pedidos-hoje-mais {
+  justify-content: center;
+  border-style: dashed;
+  color: #b91c1c;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pedidos-hoje-botao {
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 7px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.pedidos-hoje-botao:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.pedidos-hoje-botao:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}

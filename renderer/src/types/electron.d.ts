@@ -94,6 +94,18 @@ export interface ElectronAPI {
     list: () => Promise<Array<{ name: string; path: string; created: string }>>
     openFolder: () => Promise<{ success: boolean; error?: string }>
   }
+
+  // Lembretes de pedidos (Firebase)
+  lembretes: {
+    getConfig: () => Promise<{ configurado: boolean; intervaloSeg: number }>
+    listarHoje: () => Promise<{
+      ok: boolean
+      configurado: boolean
+      pedidos: Array<{ id: string; titulo: string; valor: number; tipo: string; dataPagamento: string | null }>
+      mensagem?: string
+    }>
+    marcarRealizados: (ids: string[]) => Promise<{ ok: boolean; atualizados?: number; mensagem?: string }>
+  }
 }
 
 // Tipos para as entidades

@@ -1,6 +1,7 @@
 "use client"
 
 import "./Layout.css"
+import { PedidosHojeCard } from "./PedidosHojeCard"
 
 interface SidebarProps {
   currentPage: string
@@ -52,6 +53,8 @@ export function Sidebar({ currentPage, onPageChange }: SidebarProps) {
         SISTEMA
         <div className="logo-description">Sacolas recuperadas</div>
       </div>
+
+      <PedidosHojeCard />
 
       <nav className="nav-buttons">
         {navItems.map((item) => (

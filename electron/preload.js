@@ -74,6 +74,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
     },
   },
 
+  // Lembretes de pedidos (Firebase)
+  lembretes: {
+    getConfig: () => ipcRenderer.invoke("lembretes:getConfig"),
+    listarHoje: () => ipcRenderer.invoke("lembretes:listarHoje"),
+    marcarRealizados: (ids) => ipcRenderer.invoke("lembretes:marcarRealizados", ids),
+  },
+
   // Dialog
   dialog: {
     showSaveDialog: (options) => ipcRenderer.invoke("dialog:showSaveDialog", options),
