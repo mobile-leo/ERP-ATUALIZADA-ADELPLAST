@@ -9,13 +9,21 @@ interface PedidoAgendado {
   valor: number
 }
 
+interface RespostaLista {
+  ok: boolean
+  configurado: boolean
+  pedidos: PedidoAgendado[]
+  mensagem?: string
+}
+
 interface LembretesApi {
-  getConfig: () => Promise<{ configurado: boolean; intervaloSeg: number }>
-  listarHoje: () => Promise<{ ok: boolean; configurado: boolean; pedidos: PedidoAgendado[]; mensagem?: string }>
+  getConfig: () => Promise<{ configurado: boolean; intervaloSeg: number; origem?: string; caminhos?: string[] }>
+  listarHoje: () => Promise<RespostaLista>
   marcarRealizados: (ids: string[]) => Promise<{ ok: boolean; atualizados?: number; mensagem?: string }>
 }
 
 const MAX_NOMES_VISIVEIS = 3
+const INTERVALO_PADRAO_SEG = 300
 
 const obterApi = () => (window as unknown as { electronAPI?: { lembretes?: LembretesApi } }).electronAPI?.lembretes
 
@@ -23,46 +31,55 @@ const formatarMoeda = (valor: number) => valor.toLocaleString("pt-BR", { style: 
 
 export function PedidosHojeCard() {
   const [pedidos, setPedidos] = useState<PedidoAgendado[]>([])
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [carregado, setCarregado] = useState(false)
   const [salvando, setSalvando] = useState(false)
+  const [intervaloSeg, setIntervaloSeg] = useState(INTERVALO_PADRAO_SEG)
 
   const carregar = useCallback(async () => {
+    const api = obterApi()
+    if (!api) {
+      setAviso("Lembretes indisponíveis: reinicie o aplicativo para carregar a atualização.")
+      setCarregado(true)
+      return
+    }
+
     try {
-      const resposta = await obterApi()?.listarHoje()
-      if (resposta?.ok) {
-        setPedidos(resposta.pedidos)
-      }
+      const resposta = await api.listarHoje()
+      setPedidos(resposta.pedidos || [])
+      setAviso(resposta.ok && resposta.configurado ? null : resposta.mensagem || "Não foi possível carregar os lembretes.")
     } catch (error) {
       console.error("Não foi possível carregar os pedidos de hoje:", error)
+      setAviso("Não foi possível carregar os lembretes.")
+    } finally {
+      setCarregado(true)
     }
   }, [])
 
   useEffect(() => {
-    let temporizador: ReturnType<typeof setInterval> | undefined
-    let cancelado = false
+    obterApi()
+      ?.getConfig()
+      .then((config) => setIntervaloSeg(Math.max(30, config.intervaloSeg || INTERVALO_PADRAO_SEG)))
+      .catch(() => undefined)
+  }, [])
 
-    const iniciar = async () => {
-      const config = await obterApi()?.getConfig()
-      if (cancelado || !config?.configurado) return
-
-      await carregar()
-      if (cancelado) return
-      temporizador = setInterval(carregar, Math.max(30, config.intervaloSeg) * 1000)
-    }
-
-    iniciar().catch((error) => console.error("Falha ao iniciar lembretes:", error))
+  useEffect(() => {
+    carregar()
+    const temporizador = setInterval(carregar, intervaloSeg * 1000)
+    window.addEventListener("focus", carregar)
 
     return () => {
-      cancelado = true
-      if (temporizador) clearInterval(temporizador)
+      clearInterval(temporizador)
+      window.removeEventListener("focus", carregar)
     }
-  }, [carregar])
+  }, [carregar, intervaloSeg])
 
   const handleConcluir = async () => {
     setSalvando(true)
     try {
       const resposta = await obterApi()?.marcarRealizados(pedidos.map((pedido) => pedido.id))
       if (!resposta?.ok) {
-        window.showToast?.("Pedidos de hoje", resposta?.mensagem || "Não foi possível atualizar os pedidos", "error")
+        setAviso(resposta?.mensagem || "Não foi possível atualizar os pedidos.")
       }
     } finally {
       setSalvando(false)
@@ -70,7 +87,26 @@ export function PedidosHojeCard() {
     }
   }
 
-  if (pedidos.length === 0) return null
+  if (!carregado) return null
+
+  if (aviso) {
+    return (
+      <section className="pedidos-hoje-aviso" role="status">
+        <span>{aviso}</span>
+        <button type="button" onClick={carregar}>
+          Tentar de novo
+        </button>
+      </section>
+    )
+  }
+
+  if (pedidos.length === 0) {
+    return (
+      <section className="pedidos-hoje-vazio" role="status">
+        Nenhum pedido agendado para hoje
+      </section>
+    )
+  }
 
   const total = pedidos.reduce((soma, pedido) => soma + pedido.valor, 0)
   const visiveis = pedidos.slice(0, MAX_NOMES_VISIVEIS)

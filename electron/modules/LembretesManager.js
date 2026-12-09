@@ -19,21 +19,42 @@ const CONFIG_EXEMPLO = {
 }
 
 class LembretesManager {
-  caminhoDoArquivo() {
-    return path.join(app.getPath("userData"), NOME_DO_ARQUIVO)
+  // Locais onde o arquivo firebase-config.json é procurado (o primeiro que existir vale)
+  caminhosDeConfig() {
+    const caminhos = [path.join(app.getPath("userData"), NOME_DO_ARQUIVO)]
+    if (process.resourcesPath) caminhos.push(path.join(process.resourcesPath, NOME_DO_ARQUIVO))
+    caminhos.push(path.join(path.dirname(process.execPath), NOME_DO_ARQUIVO))
+    caminhos.push(path.join(__dirname, "..", NOME_DO_ARQUIVO))
+    return [...new Set(caminhos)]
+  }
+
+  limpar(valor) {
+    return String(valor ?? "")
+      .trim()
+      .replace(/^["']|["']$/g, "")
   }
 
   carregarConfig() {
     let personalizada = {}
-    try {
-      const arquivo = this.caminhoDoArquivo()
-      if (fs.existsSync(arquivo)) {
+    let origem = "exemplo no código (LembretesManager.js)"
+
+    for (const arquivo of this.caminhosDeConfig()) {
+      try {
+        if (!fs.existsSync(arquivo)) continue
         personalizada = JSON.parse(fs.readFileSync(arquivo, "utf8"))
+        origem = arquivo
+        break
+      } catch (error) {
+        console.error(`❌ Não foi possível ler ${arquivo}:`, error.message)
       }
-    } catch (error) {
-      console.error("❌ Não foi possível ler firebase-config.json:", error.message)
     }
-    return { ...CONFIG_EXEMPLO, ...personalizada }
+
+    const config = { ...CONFIG_EXEMPLO, ...personalizada, origem }
+    config.apiKey = this.limpar(config.apiKey)
+    config.projectId = this.limpar(config.projectId)
+    config.colecao = this.limpar(config.colecao) || CONFIG_EXEMPLO.colecao
+    config.userId = this.limpar(config.userId)
+    return config
   }
 
   estaConfigurado(config) {
@@ -44,7 +65,23 @@ class LembretesManager {
 
   obterConfig() {
     const config = this.carregarConfig()
-    return { configurado: this.estaConfigurado(config), intervaloSeg: Number(config.intervaloSeg) || 300 }
+    return {
+      configurado: this.estaConfigurado(config),
+      intervaloSeg: Number(config.intervaloSeg) || 300,
+      origem: config.origem,
+      caminhos: this.caminhosDeConfig(),
+    }
+  }
+
+  // Traduz erros do Firestore para mensagens que o usuário consegue agir
+  traduzirErro(status, detalhe) {
+    const texto = String(detalhe || "")
+    if (status === 403 || /PERMISSION_DENIED|permission/i.test(texto)) {
+      return "Sem permissão no Firestore. Nas Regras do banco, libere leitura e escrita da coleção."
+    }
+    if (status === 400 && /API key/i.test(texto)) return "API key do Firebase inválida."
+    if (status === 404) return "Projeto ou banco Firestore não encontrado. Confira o projectId."
+    return texto || `Firebase respondeu com erro ${status}`
   }
 
   async http(config, metodo, caminho, corpo) {
@@ -71,12 +108,13 @@ class LembretesManager {
         } catch {
           // resposta sem corpo JSON
         }
-        throw new Error(detalhe || `Firebase respondeu com erro ${resposta.status}`)
+        throw new Error(this.traduzirErro(resposta.status, detalhe))
       }
 
       return await resposta.json()
     } catch (error) {
       if (error.name === "AbortError") throw new Error("Tempo esgotado ao consultar o Firebase")
+      if (error instanceof TypeError) throw new Error("Sem conexão com o Firebase. Verifique a internet.")
       throw error
     } finally {
       clearTimeout(cronometro)
@@ -110,7 +148,12 @@ class LembretesManager {
   async listarDeHoje() {
     const config = this.carregarConfig()
     if (!this.estaConfigurado(config)) {
-      return { ok: true, configurado: false, pedidos: [] }
+      return {
+        ok: true,
+        configurado: false,
+        pedidos: [],
+        mensagem: "Firebase não configurado (apiKey e projectId ainda são os do exemplo).",
+      }
     }
 
     const inicio = new Date()
