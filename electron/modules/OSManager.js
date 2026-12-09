@@ -377,7 +377,7 @@ class OSManager {
         .produto-nome {
             font-weight: 600;
             margin-bottom: 1px;
-            font-size: 10px;
+            font-size: 11px;
         }
         
         .produto-detalhes {
@@ -395,23 +395,23 @@ class OSManager {
             width: 40px; 
             text-align: right; 
             font-weight: 600;
-            font-size: 10px;
+            font-size: 11px;
             white-space: nowrap;
         }
         
         .preco { 
-            width: 58px; 
+            width: 62px; 
             text-align: right; 
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 600;
             white-space: nowrap;
         }
         
         .total { 
-            width: 66px; 
+            width: 72px; 
             text-align: right; 
             font-weight: bold;
-            font-size: 10px;
+            font-size: 11px;
             color: #2c5aa0;
             white-space: nowrap;
         }
@@ -448,7 +448,7 @@ class OSManager {
             justify-content: space-between;
             text-align: center;
             font-weight: bold;
-            font-size: 12px;
+            font-size: 13px;
             background: linear-gradient(135deg, #2c5aa0 0%, #1e3d6f 100%);
             color: white;
             padding: 5px;
